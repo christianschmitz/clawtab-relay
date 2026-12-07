@@ -701,46 +701,123 @@ get("scan-qr").addEventListener("click", () => {
     scannerDialog.showModal();
     get("scan-error").hidden = true;
     try {
-      const { BrowserQRCodeReader } = await import("@zxing/browser");
+      const [{ BrowserQRCodeReader }, { default: jsQR }] = await Promise.all([
+        import("@zxing/browser"),
+        import("jsqr"),
+      ]);
       if (!scannerDialog.open) return;
+      const video = get<HTMLVideoElement>("scan-video");
+      let accepted = false;
+      let fallback: ReturnType<typeof setInterval> | undefined;
+      const accept = (value: string, stop: () => void) => {
+        if (accepted || !scannerDialog.open) return;
+        try {
+          const url = new URL(value),
+            token = new URLSearchParams(url.hash.slice(1)).get("link");
+          if (
+            url.origin !== location.origin ||
+            !token ||
+            !/^[A-Za-z0-9_-]{43}$/.test(token)
+          )
+            throw new Error(
+              "This is not a valid Tabs invitation. Generate a fresh QR code on the linking page.",
+            );
+          accepted = true;
+          if (fallback) clearInterval(fallback);
+          stop();
+          closeScanner();
+          blocked = true;
+          secretInput.value = token;
+          get("secret-help").textContent =
+            "Invitation scanned. Connecting this device…";
+          void enroll(token);
+        } catch (error) {
+          get("scan-error").textContent =
+            error instanceof Error
+              ? error.message
+              : "Could not read invitation.";
+          get("scan-error").hidden = false;
+        }
+      };
       const reader = new BrowserQRCodeReader();
       const controls = await reader.decodeFromConstraints(
-        { video: { facingMode: { ideal: "environment" } }, audio: false },
-        get<HTMLVideoElement>("scan-video"),
+        {
+          video: {
+            facingMode: { ideal: "environment" },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+          },
+          audio: false,
+        },
+        video,
         (result, _error, control) => {
-          if (!result) return;
-          try {
-            const url = new URL(result.getText());
-            const token = new URLSearchParams(url.hash.slice(1)).get("link");
-            if (
-              url.origin !== location.origin ||
-              !token ||
-              !/^[A-Za-z0-9_-]{43}$/.test(token)
-            )
-              throw new Error(
-                "This is not a valid Tabs invitation. Scan a fresh code from your linking page.",
-              );
-            control.stop();
-            closeScanner();
-            blocked = true;
-            secretInput.value = token;
-            get("secret-help").textContent =
-              "Invitation scanned. Connecting this device…";
-            void enroll(token);
-          } catch (error) {
-            get("scan-error").textContent =
-              error instanceof Error
-                ? error.message
-                : "Could not read invitation.";
-            get("scan-error").hidden = false;
-          }
+          if (result) accept(result.getText(), () => control.stop());
         },
       );
-      if (!scannerDialog.open) {
+      if (!scannerDialog.open || accepted) {
         controls.stop();
         return;
       }
-      stopScanner = () => controls.stop();
+      const track = (
+        video.srcObject as MediaStream | null
+      )?.getVideoTracks()[0];
+      if (track) {
+        const capabilities =
+          track.getCapabilities() as MediaTrackCapabilities & {
+            focusMode?: string[];
+          };
+        if (capabilities.focusMode?.includes("continuous"))
+          void track
+            .applyConstraints({
+              advanced: [
+                { focusMode: "continuous" } as MediaTrackConstraintSet,
+              ],
+            })
+            .catch(() => {});
+      }
+      const canvas = document.createElement("canvas"),
+        ctx = canvas.getContext("2d", { willReadFrequently: true });
+      let frame = 0;
+      fallback = setInterval(() => {
+        if (
+          !scannerDialog.open ||
+          accepted ||
+          !ctx ||
+          video.readyState < 2 ||
+          !video.videoWidth ||
+          !video.videoHeight
+        )
+          return;
+        // Alternate the full sensor frame with a sharper central crop. This
+        // avoids relying on a single decoder or losing small screen-displayed codes.
+        const crop = frame++ % 2 === 0,
+          side = Math.min(video.videoWidth, video.videoHeight);
+        const width = crop ? side : video.videoWidth,
+          height = crop ? side : video.videoHeight;
+        const scale = Math.min(1, 1280 / Math.max(width, height));
+        canvas.width = Math.round(width * scale);
+        canvas.height = Math.round(height * scale);
+        ctx.drawImage(
+          video,
+          crop ? (video.videoWidth - side) / 2 : 0,
+          crop ? (video.videoHeight - side) / 2 : 0,
+          width,
+          height,
+          0,
+          0,
+          canvas.width,
+          canvas.height,
+        );
+        const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const code = jsQR(pixels.data, pixels.width, pixels.height, {
+          inversionAttempts: "attemptBoth",
+        });
+        if (code) accept(code.data, () => controls.stop());
+      }, 250);
+      stopScanner = () => {
+        if (fallback) clearInterval(fallback);
+        controls.stop();
+      };
     } catch (error) {
       get("scan-error").textContent =
         error instanceof DOMException && error.name === "NotAllowedError"

@@ -287,12 +287,17 @@ test("camera scanner decodes a QR invitation and enrolls this device", async ({
       Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
         value: async () => {
           const canvas = document.createElement("canvas");
-          canvas.width = 480;
-          canvas.height = 480;
+          canvas.width = 1080;
+          canvas.height = 1920;
           const img = new Image();
           img.src = image;
           await img.decode();
-          canvas.getContext("2d")!.drawImage(img, 0, 0);
+          const ctx = canvas.getContext("2d")!;
+          ctx.fillStyle = "#888";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.translate(540, 960);
+          ctx.rotate(0.12);
+          ctx.drawImage(img, -240, -240, 480, 480);
           return canvas.captureStream(10);
         },
       });

@@ -692,7 +692,7 @@ dialog .primary {
   width: 100%;
   min-height: 220px;
   max-height: 55vh;
-  object-fit: cover;
+  object-fit: contain;
   border-radius: 12px;
   margin-top: 20px;
   background: #080c09;
