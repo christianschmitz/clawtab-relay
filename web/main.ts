@@ -170,6 +170,7 @@ const terminalHistory = new TerminalHistory({
     );
   },
   change: () => updateScrollButton(),
+  empty: () => notice("No older terminal history is available."),
 });
 function leaveHistory() {
   terminalHistory.close();
@@ -228,14 +229,24 @@ function makeView(pane: Pane) {
     (event) => {
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (event.deltaY < 0) terminalHistory.open(Math.abs(event.deltaY));
+      const pixels =
+        event.deltaY *
+        (event.deltaMode === 1
+          ? 13.2
+          : event.deltaMode === 2
+            ? element.clientHeight
+            : 1);
+      if (terminalHistory.active) terminalHistory.scrollBy(pixels);
+      else if (pixels < 0) terminalHistory.open(-pixels);
     },
     { passive: false, capture: true },
   );
   let touchY: number | undefined;
+  let touchOpened = false;
   element.addEventListener(
     "touchstart",
     (event) => {
+      touchOpened = false;
       touchY =
         event.touches.length === 1 ? event.touches[0]!.clientY : undefined;
     },
@@ -248,7 +259,14 @@ function makeView(pane: Pane) {
       const offset = event.touches[0]!.clientY - touchY;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (offset > 12) terminalHistory.open(offset);
+      if (terminalHistory.active) {
+        terminalHistory.scrollBy(-offset);
+        touchY = event.touches[0]!.clientY;
+      } else if (offset > 12 && !touchOpened) {
+        touchOpened = true;
+        terminalHistory.open(offset);
+        touchY = event.touches[0]!.clientY;
+      }
     },
     { passive: false, capture: true },
   );

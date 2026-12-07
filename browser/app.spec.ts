@@ -7,7 +7,11 @@ interface Envelope {
   request_id: string;
   message: Record<string, unknown>;
 }
-async function mockRelay(page: Page, scrollback = false) {
+async function mockRelay(
+  page: Page,
+  scrollback = false,
+  historyOptions: { delay?: number; total?: number } = {},
+) {
   const commands: Envelope[] = [];
   let connections = 0;
   let captures = 0;
@@ -61,7 +65,7 @@ async function mockRelay(page: Page, scrollback = false) {
       if (m.type === "detect_processes")
         event({ type: "detected_processes", processes });
       if (m.type === "get_detected_process_logs") {
-        const total = 900 + captures++ * 3;
+        const total = (historyOptions.total ?? 900) + captures++ * 3;
         const logs = Array.from(
           { length: total },
           (_, i) => `\x1b[31mhistory line ${i + 1} <text>\x1b[0m`,
@@ -71,7 +75,7 @@ async function mockRelay(page: Page, scrollback = false) {
         setTimeout(
           () =>
             event({ type: "detected_process_logs", logs }, envelope.request_id),
-          50,
+          historyOptions.delay ?? 50,
         );
       }
       if (m.type === "subscribe_pty") {
@@ -590,4 +594,103 @@ test("microphone permission denial resets button and explains how to retry", asy
   expect(response.headers()["permissions-policy"]).toContain(
     "microphone=(self)",
   );
+});
+
+async function dragHistory(page: Page, startY: number, distance: number) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: 180, y: startY }],
+  });
+  for (let step = 1; step <= 20; step++)
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: 180, y: startY + (distance * step) / 20 }],
+    });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+  await cdp.detach();
+}
+test("first real touch drag retains its entire distance while history loads", async ({
+  page,
+}) => {
+  await mockRelay(page, false, { delay: 250 });
+  await enroll(page);
+  await expect(
+    page.locator(".terminal-instance:not([hidden]) .xterm-rows"),
+  ).toContainText("christian@thinkcentre");
+  await dragHistory(page, 180, 320);
+  const history = page.locator(".terminal-history");
+  await expect(history.locator(".history-page")).toHaveCount(1);
+  const distance = await history.evaluate(
+    (el) => el.scrollHeight - el.clientHeight - el.scrollTop,
+  );
+  expect(distance).toBeGreaterThan(280);
+  expect(distance).toBeLessThan(360);
+  await page.screenshot({ path: "/tmp/clawtab-history-touch.png" });
+  const before = await history.evaluate((el) => el.scrollTop);
+  await dragHistory(page, 180, 220);
+  await expect
+    .poll(() => history.evaluate((el) => el.scrollTop))
+    .toBeLessThan(before - 180);
+});
+test("wheel movement during capture loading is not discarded", async ({
+  page,
+}) => {
+  await mockRelay(page, false, { delay: 500 });
+  await enroll(page);
+  await expect(
+    page.locator(".terminal-instance:not([hidden]) .xterm-rows"),
+  ).toContainText("christian@thinkcentre");
+  await page.mouse.move(180, 300);
+  await page.evaluate(() => {
+    let distance = 0;
+    document.addEventListener(
+      "wheel",
+      (event) => {
+        distance -= event.deltaY;
+        document.documentElement.dataset.wheelDistance = String(distance);
+      },
+      { capture: true },
+    );
+  });
+  for (let i = 0; i < 8; i++) await page.mouse.wheel(0, -40);
+  const history = page.locator(".terminal-history");
+  await expect(history.locator(".history-page")).toHaveCount(1);
+  // Playwright's mobile viewport scales wheel deltas; compare CSS pixels actually delivered.
+  const delivered = Number(
+    await page.locator("html").getAttribute("data-wheel-distance"),
+  );
+  expect(delivered).toBeGreaterThan(80);
+  await expect
+    .poll(async () =>
+      Math.abs(
+        (await history.evaluate(
+          (el) => el.scrollHeight - el.clientHeight - el.scrollTop,
+        )) - delivered,
+      ),
+    )
+    .toBeLessThan(2);
+});
+
+test("screen-only captures do not trap a swipe in an empty history view", async ({
+  page,
+}) => {
+  const relay = await mockRelay(page, false, { total: 24 });
+  await enroll(page);
+  await expect(
+    page.locator(".terminal-instance:not([hidden]) .xterm-rows"),
+  ).toContainText("christian@thinkcentre");
+  await dragHistory(page, 180, 320);
+  await expect(page.locator(".terminal-history")).toBeHidden();
+  await expect(page.locator("#notice")).toHaveText(
+    "No older terminal history is available.",
+  );
+  expect(
+    relay.commands.filter(
+      (c) => c.message.type === "get_detected_process_logs",
+    ),
+  ).toHaveLength(1);
 });

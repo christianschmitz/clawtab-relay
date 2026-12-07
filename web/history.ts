@@ -35,6 +35,7 @@ export class TerminalHistory {
       parent: HTMLElement;
       request: (id: string, lines: number) => boolean;
       change: () => void;
+      empty?: () => void;
     },
   ) {
     this.element.className = "terminal-history";
@@ -45,6 +46,22 @@ export class TerminalHistory {
     this.status.className = "history-status";
     this.status.hidden = true;
     this.status.addEventListener("click", () => this.load());
+    this.element.addEventListener(
+      "wheel",
+      (event) => {
+        if (!this.active || this.content.childElementCount) return;
+        event.preventDefault();
+        const pixels =
+          event.deltaY *
+          (event.deltaMode === 1
+            ? 13.2
+            : event.deltaMode === 2
+              ? this.element.clientHeight
+              : 1);
+        this.scrollBy(pixels);
+      },
+      { passive: false },
+    );
     this.element.append(this.content);
     options.parent.append(this.element, this.status);
     this.element.addEventListener(
@@ -59,12 +76,21 @@ export class TerminalHistory {
     return !this.element.hidden;
   }
   open(offset = 80) {
-    if (this.active) return;
-    this.initialOffset = Math.max(40, Math.min(offset, 300));
+    if (this.active) {
+      this.scrollBy(-offset);
+      return;
+    }
+    this.initialOffset = Math.max(0, offset);
     this.element.hidden = false;
     this.element.focus({ preventScroll: true });
     this.options.change();
     this.load();
+  }
+  scrollBy(pixels: number) {
+    if (!this.active) return;
+    if (this.content.childElementCount === 0)
+      this.initialOffset = Math.max(0, this.initialOffset - pixels);
+    else this.element.scrollTop += pixels;
   }
   close() {
     clearTimeout(this.pending?.timer);
@@ -142,6 +168,15 @@ export class TerminalHistory {
               this.initialOffset,
           )
         : top + this.element.scrollHeight - height;
+    }
+    if (
+      first &&
+      this.exhausted &&
+      this.element.scrollHeight <= this.element.clientHeight
+    ) {
+      this.close();
+      this.options.empty?.();
+      return;
     }
     if (
       this.element.scrollHeight <= this.element.clientHeight &&
