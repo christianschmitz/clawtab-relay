@@ -1,3 +1,4 @@
+import { TerminalHistory } from "./history";
 import { setupDictation } from "./dictation";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -23,8 +24,6 @@ interface View {
   fit: FitAddon;
   element: HTMLDivElement;
   execution?: string;
-  copyMode?: boolean;
-  lastCopyScroll?: number;
 }
 const get = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -126,7 +125,7 @@ function input(data: string) {
     notice("Take control of this terminal before typing.");
     return;
   }
-  leaveCopyMode();
+  leaveHistory();
   if (ctrl && data.length === 1) {
     const code = data.toUpperCase().charCodeAt(0);
     if (code >= 64 && code <= 95) data = String.fromCharCode(code & 31);
@@ -152,50 +151,36 @@ function dimensions() {
       rows: view.terminal.rows,
     });
 }
-function leaveCopyMode() {
-  const view = activeView();
-  if (view?.copyMode && controls && subscribed) {
-    if (paneCommand("tmux_pane_key", { key: "copy-cancel" }))
-      view.copyMode = false;
-  }
-  updateScrollButton();
-}
-function scrollHistory(view: View, lines: number) {
-  if (!lines) return;
-  const buffer = view.terminal.buffer.active;
-  if (view.copyMode || (lines < 0 && buffer.viewportY === 0)) {
-    if (!controls || !subscribed) return;
-    // A gesture produces many small events; bound remote redraws to half-pages.
-    const now = performance.now();
-    if (now - (view.lastCopyScroll ?? -Infinity) < 150) return;
-    if (
-      paneCommand("tmux_pane_key", {
-        key: lines < 0 ? "copy-halfpage-up" : "copy-halfpage-down",
-      })
-    ) {
-      view.copyMode = true;
-      view.lastCopyScroll = now;
-      view.terminal.scrollToBottom();
-    }
-  } else {
-    view.terminal.scrollLines(lines);
-  }
-  updateScrollButton();
+const terminalHistory = new TerminalHistory({
+  parent: get("terminal"),
+  request: (id, lines) => {
+    const pane = current();
+    return (
+      !!pane &&
+      send(
+        {
+          type: "get_detected_process_logs",
+          pane_id: pane.pane_id,
+          execution_id: pane.execution_id,
+          tmux_session: pane.tmux_session,
+          lines,
+        },
+        id,
+      )
+    );
+  },
+  change: () => updateScrollButton(),
+});
+function leaveHistory() {
+  terminalHistory.close();
+  activeView()?.terminal.scrollToBottom();
 }
 function updateScrollButton() {
-  const view = activeView();
-  get("back-to-prompt").hidden =
-    !view ||
-    (!view.copyMode &&
-      view.terminal.buffer.active.viewportY >=
-        view.terminal.buffer.active.baseY);
+  get("back-to-prompt").hidden = !terminalHistory.active;
 }
 get("back-to-prompt").addEventListener("click", () => {
-  leaveCopyMode();
-  const view = activeView();
-  view?.terminal.scrollToBottom();
-  view?.terminal.focus();
-  updateScrollButton();
+  leaveHistory();
+  activeView()?.terminal.focus();
 });
 function makeView(pane: Pane) {
   let view = views.get(pane.pane_id);
@@ -238,21 +223,12 @@ function makeView(pane: Pane) {
   terminal.loadAddon(fit);
   terminal.open(element);
   terminal.onData((data) => input(data));
-  terminal.onScroll(() => {
-    if (current()?.pane_id === pane.pane_id) updateScrollButton();
-  });
   element.addEventListener(
     "wheel",
     (event) => {
-      if (!event.deltaY) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      scrollHistory(
-        views.get(pane.pane_id)!,
-        Math.sign(event.deltaY) *
-          Math.max(1, Math.round(Math.abs(event.deltaY) / 13.2)),
-      );
-      updateScrollButton();
+      if (event.deltaY < 0) terminalHistory.open(Math.abs(event.deltaY));
     },
     { passive: false, capture: true },
   );
@@ -269,13 +245,10 @@ function makeView(pane: Pane) {
     "touchmove",
     (event) => {
       if (touchY === undefined || event.touches.length !== 1) return;
-      const lines = Math.trunc((touchY - event.touches[0]!.clientY) / 13.2);
-      if (!lines) return;
+      const offset = event.touches[0]!.clientY - touchY;
       event.preventDefault();
       event.stopImmediatePropagation();
-      touchY -= lines * 13.2;
-      scrollHistory(views.get(pane.pane_id)!, lines);
-      updateScrollButton();
+      if (offset > 12) terminalHistory.open(offset);
     },
     { passive: false, capture: true },
   );
@@ -323,7 +296,7 @@ function renderTabs() {
 }
 function select(name: string) {
   dictation?.cancel();
-  leaveCopyMode();
+  leaveHistory();
   get("back-to-prompt").hidden = true;
   const old = current();
   if (old && subscribed) {
@@ -421,6 +394,7 @@ function handle(envelope: Message) {
     return;
   }
   if (envelope.type === "machine_error") {
+    terminalHistory.fail(envelope.request_id);
     const message = String(envelope.message ?? "Could not open terminal.");
     notice(message);
     if (/execution|refresh/i.test(message)) {
@@ -432,6 +406,11 @@ function handle(envelope: Message) {
   if (envelope.type !== "machine_event" || envelope.machine_id !== machine?.id)
     return;
   const message = envelope.message as Message;
+  if (message.type === "detected_process_logs") {
+    if (typeof message.logs === "string")
+      terminalHistory.receive(envelope.request_id, message.logs);
+    return;
+  }
   if (message.type === "detected_processes") {
     const incoming = (message.processes as Pane[]).filter(
       (p) => p.tmux_session === "clawtab" && /^tab[1-5]$/.test(label(p)),
@@ -477,7 +456,7 @@ function handle(envelope: Message) {
 }
 function stop() {
   dictation?.cancel();
-  leaveCopyMode();
+  leaveHistory();
   epoch++;
   if (reconnectTimer) clearTimeout(reconnectTimer);
   reconnectTimer = undefined;
@@ -632,13 +611,16 @@ dictation = setupDictation({
   insert: (text) => {
     ctrl = false;
     get("ctrl").setAttribute("aria-pressed", "false");
-    leaveCopyMode();
+    leaveHistory();
     activeView()?.terminal.scrollToBottom();
     activeView()?.terminal.paste(text);
   },
   notice,
 });
-get("keyboard").addEventListener("click", () => activeView()?.terminal.focus());
+get("keyboard").addEventListener("click", () => {
+  leaveHistory();
+  activeView()?.terminal.focus();
+});
 get("ctrl").addEventListener("click", () => {
   ctrl = !ctrl;
   get("ctrl").setAttribute("aria-pressed", String(ctrl));

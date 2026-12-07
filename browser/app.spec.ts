@@ -10,6 +10,7 @@ interface Envelope {
 async function mockRelay(page: Page, scrollback = false) {
   const commands: Envelope[] = [];
   let connections = 0;
+  let captures = 0;
   let current: WebSocketRoute | undefined;
   await page.route("**/app/enroll", (route) =>
     route.fulfill({ json: { device_secret: "test-device-credential" } }),
@@ -59,27 +60,19 @@ async function mockRelay(page: Page, scrollback = false) {
       const m = envelope.message;
       if (m.type === "detect_processes")
         event({ type: "detected_processes", processes });
-      if (m.type === "get_detected_process_logs")
-        event(
-          {
-            type: "detected_process_logs",
-            logs: Array.from(
-              { length: 250 },
-              (_, i) => `\x1b[31mhistory line ${i + 1}\x1b[0m`,
-            ).join("\n"),
-          },
-          envelope.request_id,
+      if (m.type === "get_detected_process_logs") {
+        const total = 900 + captures++ * 3;
+        const logs = Array.from(
+          { length: total },
+          (_, i) => `\x1b[31mhistory line ${i + 1} <text>\x1b[0m`,
+        )
+          .slice(-Number(m.lines))
+          .join("\n");
+        setTimeout(
+          () =>
+            event({ type: "detected_process_logs", logs }, envelope.request_id),
+          50,
         );
-      if (m.type === "tmux_pane_key") {
-        event({
-          type: "pty_output",
-          pane_id: m.pane_id,
-          data: Buffer.from(
-            m.key === "copy-cancel"
-              ? "\x1b[?1049l\r\nprompt restored"
-              : "\x1b[?1049h\x1b[2J\x1b[H\x1b[31molder tmux history\x1b[0m",
-          ).toString("base64"),
-        });
       }
       if (m.type === "subscribe_pty") {
         ws.send(
@@ -111,6 +104,19 @@ async function mockRelay(page: Page, scrollback = false) {
   });
   return {
     commands,
+    output(text: string) {
+      current?.send(
+        JSON.stringify({
+          type: "machine_event",
+          machine_id: "machine",
+          message: {
+            type: "pty_output",
+            pane_id: "%2",
+            data: Buffer.from(text).toString("base64"),
+          },
+        }),
+      );
+    },
     get connections() {
       return connections;
     },
@@ -347,43 +353,16 @@ test("camera scanner decodes a QR invitation and enrolls this device", async ({
   await expect(page.locator("#scan-dialog")).not.toBeVisible();
 });
 
-test("formatted scrollback is reused without fetching history and arrow returns to input", async ({
-  page,
-}) => {
-  const relay = await mockRelay(page, true);
-  await enroll(page);
-  await expect(
-    page.locator(".terminal-instance:not([hidden]) .xterm-rows"),
-  ).toContainText("history line 250");
-  await page.locator(".terminal-instance:not([hidden])").hover();
-  await page.mouse.wheel(0, -100);
-  await expect(
-    page.getByRole("button", { name: "Return to prompt" }),
-  ).toBeVisible();
-  await expect(
-    page.locator(".terminal-instance:not([hidden]) .xterm-rows"),
-  ).not.toContainText("\x1b[");
-  expect(
-    relay.commands.some((c) => c.message.type === "get_detected_process_logs"),
-  ).toBe(false);
-  await page.getByRole("button", { name: "Return to prompt" }).click();
-  await expect(
-    page.getByRole("button", { name: "Return to prompt" }),
-  ).not.toBeVisible();
-  await expect(
-    page.locator(".terminal-instance:not([hidden]) .xterm-helper-textarea"),
-  ).toBeFocused();
-});
-
 for (const gesture of ["wheel", "touch"] as const) {
-  test(`fresh terminal browses formatted tmux history with ${gesture}`, async ({
+  test(`native history opens with ${gesture}, renders ANSI, and returns to input`, async ({
     page,
   }) => {
     const relay = await mockRelay(page);
     await enroll(page);
     const terminal = page.locator(".terminal-instance:not([hidden])");
-    const rows = terminal.locator(".xterm-rows");
-    await expect(rows).toContainText("christian@thinkcentre");
+    await expect(terminal.locator(".xterm-rows")).toContainText(
+      "christian@thinkcentre",
+    );
     if (gesture === "wheel") {
       await terminal.hover();
       await page.mouse.wheel(0, -100);
@@ -395,29 +374,82 @@ for (const gesture of ["wheel", "touch"] as const) {
         touches: [{ identifier: 1, clientY: 300 }],
       });
     }
-    await expect(rows).toContainText("older tmux history");
-    await expect(rows).not.toContainText("\x1b[");
-    await expect(rows.locator(".xterm-fg-1").first()).toContainText(
-      "older tmux history",
+    const history = page.getByRole("region", { name: "Terminal history" });
+    await expect(history).toContainText("history line 900 <text>");
+    await expect(history).not.toContainText("\x1b[");
+    await expect(history.locator("span").first()).toHaveCSS(
+      "color",
+      "rgb(187, 0, 0)",
     );
-    expect(
-      relay.commands.some(
-        (c) => c.message.type === "get_detected_process_logs",
-      ),
-    ).toBe(false);
+    await expect(history.locator("text")).toHaveCount(0);
+    expect(relay.commands.some((c) => c.message.type === "tmux_pane_key")).toBe(
+      false,
+    );
+    await expect(history).toHaveCSS("overflow-y", "auto");
     await page.getByRole("button", { name: "Return to prompt" }).click();
-    await expect(rows).toContainText("prompt restored");
-    await expect(
-      page.getByRole("button", { name: "Return to prompt" }),
-    ).toBeHidden();
-    expect(
-      relay.commands.some(
-        (c) => c.message.key === "copy-cancel" && c.message.pane_id === "%2",
-      ),
-    ).toBe(true);
+    await expect(history).toBeHidden();
     await expect(terminal.locator(".xterm-helper-textarea")).toBeFocused();
   });
 }
+
+test("history prepends only older rows, preserves position, and ignores live output", async ({
+  page,
+}) => {
+  const relay = await mockRelay(page);
+  await enroll(page);
+  const terminal = page.locator(".terminal-instance:not([hidden])");
+  await expect(terminal.locator(".xterm-rows")).toContainText(
+    "christian@thinkcentre",
+  );
+  await terminal.hover();
+  await page.mouse.wheel(0, -100);
+  const history = page.getByRole("region", { name: "Terminal history" });
+  await expect(history.locator(".history-page")).toHaveCount(1);
+  const originalY = await history.evaluate((element) => {
+    element.scrollTop = 50;
+    return element.querySelector(".history-page")!.getBoundingClientRect().y;
+  });
+  await expect(history.locator(".history-page")).toHaveCount(2);
+  const preservedY = (await history
+    .locator(".history-page")
+    .last()
+    .boundingBox())!.y;
+  expect(Math.abs(preservedY - originalY)).toBeLessThan(2);
+  const text = await history.innerText();
+  expect((text.match(/history line 645 /g) ?? []).length).toBe(1);
+  expect(text).toContain("history line 392");
+  expect(text).not.toContain("history line 901");
+  const top = await history.evaluate((element) => element.scrollTop);
+  relay.output("\r\nnew live output\r\n");
+  await expect(terminal.locator(".xterm-rows")).toContainText(
+    "new live output",
+  );
+  expect(await history.evaluate((element) => element.scrollTop)).toBe(top);
+  expect(await history.innerText()).toBe(text);
+  expect(
+    relay.commands
+      .filter((c) => c.message.type === "get_detected_process_logs")
+      .map((c) => c.message.lines),
+  ).toEqual([256, 512]);
+  for (const count of [3, 4]) {
+    await history.evaluate((element) => {
+      element.scrollTop = 50;
+    });
+    await expect(history.locator(".history-page")).toHaveCount(count);
+  }
+  await history.evaluate((element) => {
+    element.scrollTop = 0;
+  });
+  await expect(history).toContainText("history line 1 <text>");
+  await expect(history).not.toHaveAttribute("aria-busy", "true");
+  expect(
+    relay.commands
+      .filter((c) => c.message.type === "get_detected_process_logs")
+      .map((c) => c.message.lines),
+  ).toEqual([256, 512, 768, 1024]);
+  await page.getByRole("tab", { name: "tab2", exact: true }).click();
+  await expect(history).toBeHidden();
+});
 
 async function mockSpeech(page: Page, denied = false) {
   await page.addInitScript(

@@ -841,3 +841,39 @@ dialog .primary {
 #dictate[aria-busy="true"] {
   opacity: 0.5;
 }
+
+.terminal-history {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  overflow: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+  background: #101519;
+  color: #e1e8e5;
+  scrollbar-width: thin;
+}
+.history-page {
+  margin: 0;
+  padding: 0;
+  width: max-content;
+  min-width: 100%;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+  line-height: 1.1;
+  white-space: pre;
+  tab-size: 8;
+}
+.history-status {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+  padding: 3px 8px;
+  min-height: 24px;
+  background: #182027;
+  color: #e1e8e5;
+  font-size: 11px;
+}
