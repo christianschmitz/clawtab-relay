@@ -108,6 +108,23 @@
       <section class="terminal-panel" aria-label="Terminal workspace">
         <div class="terminal-body">
           <div id="terminal" role="tabpanel"></div>
+          <div
+            id="history"
+            class="history"
+            tabindex="0"
+            aria-label="Terminal history"
+            hidden
+          >
+            <pre id="history-text"></pre>
+          </div>
+          <button
+            id="back-to-prompt"
+            class="back-to-prompt"
+            aria-label="Return to prompt"
+            hidden
+          >
+            ↓
+          </button>
           <div id="empty-state" class="empty-state">
             <span class="empty-symbol" aria-hidden="true">&gt;_</span>
             <h2 id="empty-title">Connecting to your desk</h2>

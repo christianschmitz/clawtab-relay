@@ -59,6 +59,17 @@ async function mockRelay(page: Page) {
       const m = envelope.message;
       if (m.type === "detect_processes")
         event({ type: "detected_processes", processes });
+      if (m.type === "get_detected_process_logs")
+        event(
+          {
+            type: "detected_process_logs",
+            logs: Array.from(
+              { length: 250 },
+              (_, i) => `history line ${i + 1}`,
+            ).join("\n"),
+          },
+          envelope.request_id,
+        );
       if (m.type === "subscribe_pty") {
         ws.send(
           JSON.stringify({
@@ -318,4 +329,38 @@ test("camera scanner decodes a QR invitation and enrolls this device", async ({
   await expect(page.locator("#workspace")).toBeVisible({ timeout: 15000 });
   expect(redeemed).toEqual({ link_secret: token });
   await expect(page.locator("#scan-dialog")).not.toBeVisible();
+});
+
+test("scrolling up opens retained history and Live restores the focused prompt", async ({
+  page,
+}) => {
+  const relay = await mockRelay(page);
+  await enroll(page);
+  await expect
+    .poll(() => relay.commands.some((c) => c.message.type === "subscribe_pty"))
+    .toBe(true);
+  await page.locator(".terminal-instance:not([hidden])").hover();
+  await page.mouse.wheel(0, -60);
+  await expect(page.locator("#history")).toBeVisible();
+  await expect(page.locator("#history-text")).toContainText("history line 1");
+  await expect(
+    page.getByRole("button", { name: "Return to prompt" }),
+  ).toBeVisible();
+  const before = await page
+    .locator("#history")
+    .evaluate((element) => element.scrollTop);
+  await page
+    .locator("#history")
+    .evaluate((element) => element.scrollBy(0, -100));
+  expect(
+    await page.locator("#history").evaluate((element) => element.scrollTop),
+  ).toBeLessThan(before);
+  await page.getByRole("button", { name: "Return to prompt" }).click();
+  await expect(page.locator("#history")).not.toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Return to prompt" }),
+  ).not.toBeVisible();
+  await expect(
+    page.locator(".terminal-instance:not([hidden]) .xterm-helper-textarea"),
+  ).toBeFocused();
 });
