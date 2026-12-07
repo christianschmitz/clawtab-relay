@@ -452,66 +452,63 @@ test("history prepends only older rows, preserves position, and ignores live out
 });
 
 async function mockSpeech(page: Page, denied = false) {
+  const uploads: string[] = [];
+  await page.route("**/app/transcribe", async (route) => {
+    uploads.push(route.request().headers()["content-type"] ?? "");
+    await route.fulfill({
+      json: { text: "hello from my phone\nsecond line\u001b" },
+    });
+  });
   await page.addInitScript(
     ({ denied }) => {
-      class Recognition {
-        lang = "";
-        continuous = false;
-        interimResults = false;
-        onstart: (() => void) | null = null;
-        onend: (() => void) | null = null;
-        onerror: ((event: { error: string }) => void) | null = null;
-        onresult:
-          | ((event: {
-              results: { isFinal: boolean; 0: { transcript: string } }[];
-            }) => void)
-          | null = null;
+      const track = {
+        stop() {
+          window.dispatchEvent(new Event("recording-stopped"));
+        },
+      };
+      Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+        value: async () => {
+          if (denied)
+            throw new DOMException("Permission denied", "NotAllowedError");
+          return { getTracks: () => [track] };
+        },
+      });
+      class Recorder {
+        static isTypeSupported(type: string) {
+          return type === "audio/mp4";
+        }
+        mimeType = "audio/mp4";
+        state = "inactive";
+        ondataavailable: ((event: { data: Blob }) => void) | null = null;
+        onstop: (() => void) | null = null;
+        onerror: (() => void) | null = null;
         start() {
-          setTimeout(() => {
-            if (denied) this.onerror?.({ error: "not-allowed" });
-            else {
-              this.onstart?.();
-              this.onresult?.({
-                results: [
-                  { isFinal: true, 0: { transcript: "hello from my phone" } },
-                ],
-              });
-            }
-          }, 20);
+          this.state = "recording";
         }
         stop() {
+          this.state = "inactive";
           setTimeout(() => {
-            // The final callback may repeat earlier results. Send only once, after release.
-            this.onresult?.({
-              results: [
-                {
-                  isFinal: true,
-                  0: { transcript: "hello from my phone\nsecond line\u001b" },
-                },
-              ],
+            this.ondataavailable?.({
+              data: new Blob(["audio fixture"], { type: this.mimeType }),
             });
-            this.onend?.();
-          }, 50);
+            this.onstop?.();
+          }, 10);
         }
-        abort() {}
       }
-      Object.defineProperty(window, "SpeechRecognition", {
-        value: undefined,
-        configurable: true,
-      });
-      Object.defineProperty(window, "webkitSpeechRecognition", {
-        value: Recognition,
+      Object.defineProperty(window, "MediaRecorder", {
+        value: Recorder,
         configurable: true,
       });
     },
     { denied },
   );
+  return uploads;
 }
 
 test("hold microphone inserts final speech once on release without Enter", async ({
   page,
 }) => {
-  await mockSpeech(page);
+  const uploads = await mockSpeech(page);
   const relay = await mockRelay(page);
   await enroll(page);
   const mic = page.locator("#dictate");
@@ -524,6 +521,7 @@ test("hold microphone inserts final speech once on release without Enter", async
   expect(
     relay.commands.filter((c) => c.message.type === "pty_input"),
   ).toHaveLength(0);
+  expect(uploads).toHaveLength(0);
   await page.mouse.up();
   await expect
     .poll(
@@ -533,6 +531,7 @@ test("hold microphone inserts final speech once on release without Enter", async
   const sent = relay.commands.find(
     (c) => c.message.type === "pty_input",
   )!.message;
+  expect(uploads).toEqual(["audio/mp4"]);
   expect(sent.pane_id).toBe("%2");
   expect(Buffer.from(String(sent.data), "base64").toString()).toBe(
     "hello from my phone second line",
@@ -544,7 +543,7 @@ test("hold microphone inserts final speech once on release without Enter", async
 test("switching tabs cancels dictation without inserting into another terminal", async ({
   page,
 }) => {
-  await mockSpeech(page);
+  const uploads = await mockSpeech(page);
   const relay = await mockRelay(page);
   await enroll(page);
   const mic = page.locator("#dictate");
@@ -577,7 +576,7 @@ test("microphone permission denial resets button and explains how to retry", asy
   await page.locator("#dictate").focus();
   await page.keyboard.down("Space");
   await expect(page.locator("#notice")).toContainText(
-    "Allow speech recognition",
+    "Allow microphone access",
   );
   await page.keyboard.up("Space");
   await expect(page.locator("#dictate")).toHaveAttribute(

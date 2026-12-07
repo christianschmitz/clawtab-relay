@@ -24,6 +24,43 @@ if (!account)
   );
 if (account.id === "17f2f9e9362386bce9ef8a1f80fbb219")
   throw new Error("Refusing deployment to the DEX account.");
+const secretPath = `https://api.cloudflare.com/client/v4/accounts/${account.id}/workers/scripts/clawtab-relay/secrets`;
+const apiKey = local.OPENAI_API_KEY || process.env.OPENAI_API_KEY;
+if (apiKey) {
+  const configured = await fetch(secretPath, {
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${local.CLOUDFLARE_API_TOKEN}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      name: "OPENAI_API_KEY",
+      text: apiKey,
+      type: "secret_text",
+    }),
+  });
+  if (!configured.ok)
+    throw new Error(
+      "Could not configure the OpenAI secret in the personal Cloudflare account.",
+    );
+  console.log("Configured the OpenAI API key as a Cloudflare secret.");
+} else {
+  const secrets = await fetch(secretPath, {
+    headers: { Authorization: `Bearer ${local.CLOUDFLARE_API_TOKEN}` },
+  });
+  const listing = (await secrets.json()) as {
+    success: boolean;
+    result?: { name: string }[];
+  };
+  if (
+    !secrets.ok ||
+    !listing.success ||
+    !listing.result?.some((secret) => secret.name === "OPENAI_API_KEY")
+  )
+    throw new Error(
+      "Add OPENAI_API_KEY to the untracked .env.local file, then rerun pnpm run deploy. Production has not been changed.",
+    );
+}
 console.log(`Deploying to personal account: ${account.name}`);
 const result = spawnSync("pnpm", ["exec", "wrangler", "deploy"], {
   stdio: "inherit",

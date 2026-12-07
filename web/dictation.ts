@@ -1,24 +1,3 @@
-interface SpeechResult {
-  readonly isFinal: boolean;
-  readonly 0: { transcript: string };
-}
-interface Recognition {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onstart: (() => void) | null;
-  onresult: ((event: { results: ArrayLike<SpeechResult> }) => void) | null;
-  onerror: ((event: { error: string }) => void) | null;
-  onend: (() => void) | null;
-  start(): void;
-  stop(): void;
-  abort(): void;
-}
-type SpeechWindow = Window & {
-  SpeechRecognition?: new () => Recognition;
-  webkitSpeechRecognition?: new () => Recognition;
-};
-
 export function setupDictation(options: {
   button: HTMLButtonElement;
   target: () => string | undefined;
@@ -27,12 +6,13 @@ export function setupDictation(options: {
 }) {
   const { button, notice } = options;
   interface Session {
-    recognition: Recognition;
     target: string;
     held: boolean;
-    started: boolean;
-    ended: boolean;
-    transcript: string;
+    controller: AbortController;
+    stream?: MediaStream;
+    recorder?: MediaRecorder;
+    chunks: Blob[];
+    bytes: number;
     timer?: ReturnType<typeof setTimeout>;
   }
   let session: Session | undefined;
@@ -49,99 +29,154 @@ export function setupDictation(options: {
           : "Hold to dictate",
     );
   }
+  function stopTracks(run: Session) {
+    run.stream?.getTracks().forEach((track) => track.stop());
+  }
   function cancel() {
     const previous = session;
     session = undefined;
     clearTimeout(previous?.timer);
     if (previous) {
-      previous.recognition.onstart = null;
-      previous.recognition.onresult = null;
-      previous.recognition.onerror = null;
-      previous.recognition.onend = null;
-      previous.recognition.abort();
+      previous.controller.abort();
+      if (previous.recorder) {
+        previous.recorder.ondataavailable = null;
+        previous.recorder.onstop = null;
+        previous.recorder.onerror = null;
+        if (previous.recorder.state !== "inactive") previous.recorder.stop();
+      }
+      stopTracks(previous);
+      previous.chunks = [];
     }
     render();
   }
-  function finish() {
-    if (!session || session.held || !session.ended) return;
-    const { transcript, target } = session;
-    cancel();
-    if (options.target() !== target) return;
-    // Never turn dictated line breaks or control characters into terminal keys.
-    const text = transcript
-      .replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g, " ")
-      .trim();
-    if (text) options.insert(text);
-    else notice("No speech detected. Hold the microphone and try again.");
+  async function finish(run: Session) {
+    stopTracks(run);
+    if (session !== run) return;
+    if (run.held) {
+      cancel();
+      notice("Recording was interrupted. Try again.");
+      return;
+    }
+    const audio = new Blob(run.chunks, {
+      type: run.recorder?.mimeType || run.chunks[0]?.type,
+    });
+    run.chunks = [];
+    if (!audio.size) {
+      cancel();
+      notice("No audio recorded. Hold the microphone and try again.");
+      return;
+    }
+    try {
+      const response = await fetch("/app/transcribe", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "Content-Type": audio.type },
+        body: audio,
+        signal: run.controller.signal,
+      });
+      const result = (await response.json()) as {
+        text?: unknown;
+        error?: string;
+      };
+      if (session !== run) return;
+      if (!response.ok)
+        throw new Error(result.error ?? "Could not transcribe speech.");
+      if (typeof result.text !== "string")
+        throw new Error("Invalid transcription response.");
+      const text = result.text
+        .replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g, " ")
+        .trim();
+      cancel();
+      if (options.target() !== run.target) return;
+      if (text) options.insert(text);
+      else notice("No speech detected. Hold the microphone and try again.");
+    } catch (error) {
+      if (session !== run) return;
+      cancel();
+      notice(
+        error instanceof Error
+          ? error.message
+          : "Could not transcribe speech. Try again.",
+      );
+    }
   }
-  function start() {
+  async function start() {
     if (session) return;
     const target = options.target();
     if (!target) {
       notice("Connect and take control of this terminal before dictating.");
       return;
     }
-    const Speech =
-      (window as SpeechWindow).SpeechRecognition ??
-      (window as SpeechWindow).webkitSpeechRecognition;
-    if (!Speech) {
-      notice(
-        "Speech recognition is unavailable here. Use your phone keyboard’s microphone.",
-      );
+    if (
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      notice("Microphone recording is unavailable in this browser.");
       return;
     }
-    const recognition = new Speech();
-    recognition.lang = navigator.language || "en-US";
-    recognition.continuous = true;
-    recognition.interimResults = false;
+    const mimeType = [
+      "audio/mp4",
+      "audio/webm;codecs=opus",
+      "audio/webm",
+      "audio/ogg;codecs=opus",
+    ].find((type) => MediaRecorder.isTypeSupported(type));
+    if (!mimeType) {
+      notice("This browser cannot record a supported audio format.");
+      return;
+    }
     const run: Session = {
-      recognition,
       target,
       held: true,
-      started: false,
-      ended: false,
-      transcript: "",
+      controller: new AbortController(),
+      chunks: [],
+      bytes: 0,
     };
     session = run;
-    recognition.onstart = () => {
-      if (session !== run) return;
-      run.started = true;
-      if (!run.held) recognition.stop();
-    };
-    recognition.onresult = (event) => {
-      if (session !== run) return;
-      run.transcript = Array.from(event.results)
-        .filter((result) => result.isFinal)
-        .map((result) => result[0].transcript)
-        .join(" ");
-    };
-    recognition.onerror = ({ error }) => {
-      if (session !== run) return;
-      cancel();
-      notice(
-        error === "not-allowed" || error === "service-not-allowed"
-          ? "Allow speech recognition for this app and enable Siri on iPhone, then try again."
-          : error === "no-speech"
-            ? "No speech detected. Try again."
-            : "Could not transcribe speech. Try again or use your keyboard’s microphone.",
-      );
-    };
-    recognition.onend = () => {
-      if (session !== run) return;
-      run.ended = true;
-      finish();
-    };
+    render();
     run.timer = setTimeout(() => {
       cancel();
-      notice("Dictation timed out. Try a shorter message.");
+      notice("Recording timed out. Try a shorter message.");
     }, 90000);
-    render();
     try {
-      recognition.start();
-    } catch {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true },
+        video: false,
+      });
+      run.stream = stream;
+      if (session !== run || !run.held) {
+        stopTracks(run);
+        return;
+      }
+      const recorder = (run.recorder = new MediaRecorder(stream, {
+        mimeType,
+        audioBitsPerSecond: 128000,
+      }));
+      recorder.ondataavailable = ({ data }) => {
+        if (session !== run || !data.size) return;
+        run.bytes += data.size;
+        if (run.bytes > 4 * 1024 * 1024) {
+          cancel();
+          notice("Recording is too large. Try a shorter message.");
+          return;
+        }
+        run.chunks.push(data);
+      };
+      recorder.onerror = () => {
+        if (session === run) {
+          cancel();
+          notice("Microphone recording failed. Try again.");
+        }
+      };
+      recorder.onstop = () => void finish(run);
+      recorder.start(1000);
+    } catch (error) {
+      if (session !== run) return;
       cancel();
       notice(
-        "Could not start the microphone. Check speech recognition permissions.",
+        error instanceof DOMException && error.name === "NotAllowedError"
+          ? "Allow microphone access for this app, then hold the button again."
+          : "Could not start the microphone. Check permissions and try again.",
       );
     }
   }
@@ -149,20 +184,24 @@ export function setupDictation(options: {
     if (!session?.held) return;
     const run = session;
     run.held = false;
+    if (!run.recorder) {
+      cancel();
+      notice("Hold the button again after allowing microphone access.");
+      return;
+    }
     clearTimeout(run.timer);
     run.timer = setTimeout(() => {
       cancel();
       notice("Transcription timed out. Try again.");
-    }, 12000);
+    }, 60000);
     render();
-    if (run.ended) finish();
-    else if (run.started) run.recognition.stop();
+    run.recorder.stop();
   }
   button.addEventListener("pointerdown", (event) => {
     if (!event.isPrimary || event.button !== 0) return;
     event.preventDefault();
     button.setPointerCapture(event.pointerId);
-    start();
+    void start();
   });
   button.addEventListener("pointerup", (event) => {
     if (!event.isPrimary) return;
@@ -177,7 +216,7 @@ export function setupDictation(options: {
   button.addEventListener("keydown", (event) => {
     if (event.key !== " " && event.key !== "Enter") return;
     event.preventDefault();
-    if (!event.repeat) start();
+    if (!event.repeat) void start();
   });
   button.addEventListener("keyup", (event) => {
     if (event.key !== " " && event.key !== "Enter") return;

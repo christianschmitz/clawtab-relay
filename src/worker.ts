@@ -1,9 +1,11 @@
+import { transcribe } from "./transcription";
 import { DurableObject } from "cloudflare:workers";
 import { owner } from "./owner.local";
 import { equal, hash, jwt, passwordHash, secret, verifyJwt } from "./crypto";
 interface Env {
   RELAY: DurableObjectNamespace<Relay>;
   ASSETS: Fetcher;
+  OPENAI_API_KEY?: string;
 }
 type Json = Record<string, unknown>;
 interface Attachment {
@@ -411,6 +413,14 @@ export class Relay extends DurableObject<Env> {
         "Set-Cookie",
         `clawtab_session=${credential}; HttpOnly; Secure; SameSite=Strict; Path=/app; Max-Age=600`,
       );
+      return response;
+    }
+    if (method === "POST" && p === "/app/transcribe") {
+      const session = await this.browserSession(request);
+      this.rate(`transcribe:${session.device}`, 10);
+      this.rate("transcribe:global", 120, 3600000);
+      const response = await transcribe(request, this.env.OPENAI_API_KEY);
+      await this.browserSession(request);
       return response;
     }
     if (method === "POST" && p === "/app/forget") {

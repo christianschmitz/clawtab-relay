@@ -502,4 +502,39 @@ describe("personal relay", () => {
       ).status,
     ).toBe(401);
   });
+  it("authenticates and rate-limits transcription before using the provider", async () => {
+    const upload = (cookie = "", origin = base) =>
+      SELF.fetch(base + "/app/transcribe", {
+        method: "POST",
+        headers: {
+          Origin: origin,
+          Cookie: cookie,
+          "Content-Type": "audio/mp4",
+        },
+        body: "audio",
+      });
+    expect((await upload()).status).toBe(401);
+    expect((await upload("", "https://evil.test")).status).toBe(403);
+    const enrolled = await SELF.fetch(base + "/app/enroll", {
+      method: "POST",
+      headers: { Origin: base },
+      body: JSON.stringify({ secret: password }),
+    });
+    const device = (await enrolled.json()) as { device_secret: string };
+    const session = await SELF.fetch(base + "/app/session", {
+      method: "POST",
+      headers: { Origin: base },
+      body: JSON.stringify(device),
+    });
+    const cookie = session.headers.get("Set-Cookie")!.split(";")[0]!;
+    for (let i = 0; i < 10; i++)
+      expect((await upload(cookie)).status).toBe(503);
+    expect((await upload(cookie)).status).toBe(429);
+    await SELF.fetch(base + "/app/forget", {
+      method: "POST",
+      headers: { Origin: base, Cookie: cookie },
+      body: "{}",
+    });
+    expect((await upload(cookie)).status).toBe(401);
+  });
 });
