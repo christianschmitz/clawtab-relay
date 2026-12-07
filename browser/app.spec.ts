@@ -260,3 +260,54 @@ test.describe("installed app shell", () => {
     await expect(page.locator("#setup")).toBeVisible();
   });
 });
+
+test("scanner opens and gives a usable fallback if the camera is unavailable", async ({
+  page,
+}) => {
+  await mockRelay(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Scan QR code", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText("Scan your invitation");
+  await expect(page.locator("#scan-error")).toBeVisible({ timeout: 15000 });
+  await page.getByRole("button", { name: "Close scanner" }).click();
+  await expect(page.locator("#setup")).toBeVisible();
+});
+
+test("camera scanner decodes a QR invitation and enrolls this device", async ({
+  page,
+}) => {
+  const { default: QRCode } = await import("qrcode");
+  const token = "a".repeat(43);
+  const image = await QRCode.toDataURL(`http://localhost:8788/#link=${token}`, {
+    width: 480,
+    margin: 4,
+  });
+  await page.addInitScript(
+    ({ image }) => {
+      Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+        value: async () => {
+          const canvas = document.createElement("canvas");
+          canvas.width = 480;
+          canvas.height = 480;
+          const img = new Image();
+          img.src = image;
+          await img.decode();
+          canvas.getContext("2d")!.drawImage(img, 0, 0);
+          return canvas.captureStream(10);
+        },
+      });
+    },
+    { image },
+  );
+  await mockRelay(page);
+  let redeemed: unknown;
+  await page.route("**/app/enroll", (route) => {
+    redeemed = route.request().postDataJSON();
+    return route.fulfill({ json: { device_secret: "camera-paired" } });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Scan QR code", exact: true }).click();
+  await expect(page.locator("#workspace")).toBeVisible({ timeout: 15000 });
+  expect(redeemed).toEqual({ link_secret: token });
+  await expect(page.locator("#scan-dialog")).not.toBeVisible();
+});

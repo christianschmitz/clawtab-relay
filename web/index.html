@@ -37,6 +37,10 @@
             Five terminals. One private connection.<br />Ready whenever you are.
           </p>
         </div>
+        <button id="scan-qr" class="primary" type="button">Scan QR code</button>
+        <p class="field-help">
+          Or paste the full invitation link or setup secret below.
+        </p>
         <form id="setup-form">
           <label for="secret">Connect this device</label>
           <p class="field-help" id="secret-help">
@@ -154,6 +158,15 @@
       </footer>
       <p id="notice" class="toast" role="status" hidden></p>
     </main>
+    <dialog id="scan-dialog">
+      <button id="close-scan" class="dialog-close" aria-label="Close scanner">
+        ×
+      </button>
+      <h2>Scan your invitation</h2>
+      <p>Point your camera at the QR code on your computer.</p>
+      <video id="scan-video" autoplay muted playsinline></video>
+      <p id="scan-error" class="error" role="alert" hidden></p>
+    </dialog>
     <dialog id="install-dialog">
       <button
         id="close-install"

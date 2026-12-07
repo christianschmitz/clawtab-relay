@@ -683,3 +683,70 @@ async function start() {
   }
 }
 void start();
+
+let stopScanner: (() => void) | undefined;
+const scannerDialog = get<HTMLDialogElement>("scan-dialog");
+function closeScanner() {
+  stopScanner?.();
+  stopScanner = undefined;
+  scannerDialog.close();
+}
+get("close-scan").addEventListener("click", closeScanner);
+scannerDialog.addEventListener("cancel", closeScanner);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && scannerDialog.open) closeScanner();
+});
+get("scan-qr").addEventListener("click", () => {
+  void (async () => {
+    scannerDialog.showModal();
+    get("scan-error").hidden = true;
+    try {
+      const { BrowserQRCodeReader } = await import("@zxing/browser");
+      if (!scannerDialog.open) return;
+      const reader = new BrowserQRCodeReader();
+      const controls = await reader.decodeFromConstraints(
+        { video: { facingMode: { ideal: "environment" } }, audio: false },
+        get<HTMLVideoElement>("scan-video"),
+        (result, _error, control) => {
+          if (!result) return;
+          try {
+            const url = new URL(result.getText());
+            const token = new URLSearchParams(url.hash.slice(1)).get("link");
+            if (
+              url.origin !== location.origin ||
+              !token ||
+              !/^[A-Za-z0-9_-]{43}$/.test(token)
+            )
+              throw new Error(
+                "This is not a valid Tabs invitation. Scan a fresh code from your linking page.",
+              );
+            control.stop();
+            closeScanner();
+            blocked = true;
+            secretInput.value = token;
+            get("secret-help").textContent =
+              "Invitation scanned. Connecting this device…";
+            void enroll(token);
+          } catch (error) {
+            get("scan-error").textContent =
+              error instanceof Error
+                ? error.message
+                : "Could not read invitation.";
+            get("scan-error").hidden = false;
+          }
+        },
+      );
+      if (!scannerDialog.open) {
+        controls.stop();
+        return;
+      }
+      stopScanner = () => controls.stop();
+    } catch (error) {
+      get("scan-error").textContent =
+        error instanceof DOMException && error.name === "NotAllowedError"
+          ? "Camera access is blocked. Allow the camera in Safari settings, or paste the invitation link below."
+          : "Could not start the camera. Use HTTPS and allow camera access, or paste the invitation link.";
+      get("scan-error").hidden = false;
+    }
+  })();
+});
