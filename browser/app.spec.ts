@@ -7,7 +7,7 @@ interface Envelope {
   request_id: string;
   message: Record<string, unknown>;
 }
-async function mockRelay(page: Page) {
+async function mockRelay(page: Page, scrollback = false) {
   const commands: Envelope[] = [];
   let connections = 0;
   let current: WebSocketRoute | undefined;
@@ -65,7 +65,7 @@ async function mockRelay(page: Page) {
             type: "detected_process_logs",
             logs: Array.from(
               { length: 250 },
-              (_, i) => `history line ${i + 1}`,
+              (_, i) => `\x1b[31mhistory line ${i + 1}\x1b[0m`,
             ).join("\n"),
           },
           envelope.request_id,
@@ -87,7 +87,12 @@ async function mockRelay(page: Page) {
           type: "pty_output",
           pane_id: m.pane_id,
           data: Buffer.from(
-            `\r\nchristian@thinkcentre:~$ ${m.pane_id}\r\n`,
+            scrollback
+              ? Array.from(
+                  { length: 250 },
+                  (_, i) => `\x1b[31mhistory line ${i + 1}\x1b[0m\r\n`,
+                ).join("")
+              : `\r\nchristian@thinkcentre:~$ ${m.pane_id}\r\n`,
           ).toString("base64"),
         });
       }
@@ -331,32 +336,26 @@ test("camera scanner decodes a QR invitation and enrolls this device", async ({
   await expect(page.locator("#scan-dialog")).not.toBeVisible();
 });
 
-test("scrolling up opens retained history and Live restores the focused prompt", async ({
+test("formatted scrollback is reused without fetching history and arrow returns to input", async ({
   page,
 }) => {
-  const relay = await mockRelay(page);
+  const relay = await mockRelay(page, true);
   await enroll(page);
-  await expect
-    .poll(() => relay.commands.some((c) => c.message.type === "subscribe_pty"))
-    .toBe(true);
+  await expect(
+    page.locator(".terminal-instance:not([hidden]) .xterm-rows"),
+  ).toContainText("history line 250");
   await page.locator(".terminal-instance:not([hidden])").hover();
-  await page.mouse.wheel(0, -60);
-  await expect(page.locator("#history")).toBeVisible();
-  await expect(page.locator("#history-text")).toContainText("history line 1");
+  await page.mouse.wheel(0, -100);
   await expect(
     page.getByRole("button", { name: "Return to prompt" }),
   ).toBeVisible();
-  const before = await page
-    .locator("#history")
-    .evaluate((element) => element.scrollTop);
-  await page
-    .locator("#history")
-    .evaluate((element) => element.scrollBy(0, -100));
+  await expect(
+    page.locator(".terminal-instance:not([hidden]) .xterm-rows"),
+  ).not.toContainText("\x1b[");
   expect(
-    await page.locator("#history").evaluate((element) => element.scrollTop),
-  ).toBeLessThan(before);
+    relay.commands.some((c) => c.message.type === "get_detected_process_logs"),
+  ).toBe(false);
   await page.getByRole("button", { name: "Return to prompt" }).click();
-  await expect(page.locator("#history")).not.toBeVisible();
   await expect(
     page.getByRole("button", { name: "Return to prompt" }),
   ).not.toBeVisible();

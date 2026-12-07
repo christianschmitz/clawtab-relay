@@ -85,7 +85,10 @@ function setControl(value: boolean) {
   for (const view of views.values())
     view.terminal.options.disableStdin = !value;
 }
-function send(message: Message, request: string = crypto.randomUUID()): boolean {
+function send(
+  message: Message,
+  request: string = crypto.randomUUID(),
+): boolean {
   if (socket?.readyState !== WebSocket.OPEN || !machine?.online) return false;
   socket.send(
     JSON.stringify({
@@ -143,46 +146,16 @@ function dimensions() {
       rows: view.terminal.rows,
     });
 }
-let historyRequest: string | undefined;
 function updateScrollButton() {
   const term = activeView()?.terminal;
   get("back-to-prompt").hidden =
-    get("history").hidden &&
-    !historyRequest &&
-    (!term || term.buffer.active.viewportY >= term.buffer.active.baseY);
-}
-function resetHistory() {
-  historyRequest = undefined;
-  get("history").hidden = true;
-  get("history-text").textContent = "";
-  get("back-to-prompt").hidden = true;
-}
-function openHistory() {
-  if (historyRequest || !get("history").hidden) return;
-  const pane = current();
-  if (!pane) return;
-  const request = `history:${crypto.randomUUID()}`;
-  if (
-    send(
-      {
-        type: "get_detected_process_logs",
-        pane_id: pane.pane_id,
-        execution_id: pane.execution_id,
-        tmux_session: pane.tmux_session,
-        lines: 10000,
-      },
-      request,
-    )
-  ) {
-    historyRequest = request;
-    updateScrollButton();
-  }
+    !term || term.buffer.active.viewportY >= term.buffer.active.baseY;
 }
 get("back-to-prompt").addEventListener("click", () => {
-  resetHistory();
   const view = activeView();
   view?.terminal.scrollToBottom();
   view?.terminal.focus();
+  updateScrollButton();
 });
 function makeView(pane: Pane) {
   let view = views.get(pane.pane_id);
@@ -231,10 +204,14 @@ function makeView(pane: Pane) {
   element.addEventListener(
     "wheel",
     (event) => {
-      if (event.deltaY < 0 && current()?.pane_id === pane.pane_id) {
-        event.preventDefault();
-        openHistory();
-      }
+      if (!terminal.buffer.active.baseY) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      terminal.scrollLines(
+        Math.sign(event.deltaY) *
+          Math.max(1, Math.round(Math.abs(event.deltaY) / 13.2)),
+      );
+      updateScrollButton();
     },
     { passive: false, capture: true },
   );
@@ -251,13 +228,18 @@ function makeView(pane: Pane) {
     "touchmove",
     (event) => {
       if (
-        touchY !== undefined &&
-        event.touches.length === 1 &&
-        event.touches[0]!.clientY - touchY > 6
-      ) {
-        event.preventDefault();
-        openHistory();
-      }
+        touchY === undefined ||
+        event.touches.length !== 1 ||
+        !terminal.buffer.active.baseY
+      )
+        return;
+      const lines = Math.trunc((touchY - event.touches[0]!.clientY) / 13.2);
+      if (!lines) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      touchY -= lines * 13.2;
+      terminal.scrollLines(lines);
+      updateScrollButton();
     },
     { passive: false, capture: true },
   );
@@ -304,7 +286,7 @@ function renderTabs() {
   }
 }
 function select(name: string) {
-  resetHistory();
+  get("back-to-prompt").hidden = true;
   const old = current();
   if (old && subscribed) {
     send({ type: "unsubscribe_pty", pane_id: old.pane_id });
@@ -402,10 +384,6 @@ function handle(envelope: Message) {
   }
   if (envelope.type === "machine_error") {
     const message = String(envelope.message ?? "Could not open terminal.");
-    if (envelope.request_id === historyRequest) {
-      historyRequest = undefined;
-      updateScrollButton();
-    }
     notice(message);
     if (/execution|refresh/i.test(message)) {
       subscribed = "";
@@ -416,23 +394,6 @@ function handle(envelope: Message) {
   if (envelope.type !== "machine_event" || envelope.machine_id !== machine?.id)
     return;
   const message = envelope.message as Message;
-  if (
-    message.type === "detected_process_logs" &&
-    envelope.request_id === historyRequest
-  ) {
-    historyRequest = undefined;
-    const history = get("history");
-    get("history-text").textContent = String(message.logs ?? "");
-    history.hidden = false;
-    requestAnimationFrame(() => {
-      history.scrollTop = Math.max(
-        0,
-        history.scrollHeight - history.clientHeight - 60,
-      );
-      updateScrollButton();
-    });
-    return;
-  }
   if (message.type === "detected_processes") {
     const incoming = (message.processes as Pane[]).filter(
       (p) => p.tmux_session === "clawtab" && /^tab[1-5]$/.test(label(p)),

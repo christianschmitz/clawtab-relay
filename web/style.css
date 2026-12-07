@@ -803,31 +803,6 @@ dialog .primary {
   min-height: 32px;
   border-radius: 3px;
 }
-.history {
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  overflow: auto;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
-  touch-action: pan-y;
-  background: #101519;
-  scrollbar-width: thin;
-  scrollbar-color: #4b6b55 transparent;
-}
-.history pre {
-  margin: 0;
-  padding: 0 0 48px;
-  font:
-    12px/1.1 "SFMono-Regular",
-    Consolas,
-    "Liberation Mono",
-    monospace;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: #e1e8e5;
-  user-select: text;
-}
 .back-to-prompt {
   position: absolute;
   right: 8px;
