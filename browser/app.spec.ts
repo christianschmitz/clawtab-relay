@@ -418,3 +418,145 @@ for (const gesture of ["wheel", "touch"] as const) {
     await expect(terminal.locator(".xterm-helper-textarea")).toBeFocused();
   });
 }
+
+async function mockSpeech(page: Page, denied = false) {
+  await page.addInitScript(
+    ({ denied }) => {
+      class Recognition {
+        lang = "";
+        continuous = false;
+        interimResults = false;
+        onstart: (() => void) | null = null;
+        onend: (() => void) | null = null;
+        onerror: ((event: { error: string }) => void) | null = null;
+        onresult:
+          | ((event: {
+              results: { isFinal: boolean; 0: { transcript: string } }[];
+            }) => void)
+          | null = null;
+        start() {
+          setTimeout(() => {
+            if (denied) this.onerror?.({ error: "not-allowed" });
+            else {
+              this.onstart?.();
+              this.onresult?.({
+                results: [
+                  { isFinal: true, 0: { transcript: "hello from my phone" } },
+                ],
+              });
+            }
+          }, 20);
+        }
+        stop() {
+          setTimeout(() => {
+            // The final callback may repeat earlier results. Send only once, after release.
+            this.onresult?.({
+              results: [
+                {
+                  isFinal: true,
+                  0: { transcript: "hello from my phone\nsecond line\u001b" },
+                },
+              ],
+            });
+            this.onend?.();
+          }, 50);
+        }
+        abort() {}
+      }
+      Object.defineProperty(window, "SpeechRecognition", {
+        value: undefined,
+        configurable: true,
+      });
+      Object.defineProperty(window, "webkitSpeechRecognition", {
+        value: Recognition,
+        configurable: true,
+      });
+    },
+    { denied },
+  );
+}
+
+test("hold microphone inserts final speech once on release without Enter", async ({
+  page,
+}) => {
+  await mockSpeech(page);
+  const relay = await mockRelay(page);
+  await enroll(page);
+  const mic = page.locator("#dictate");
+  await expect(
+    page.locator(".terminal-instance:not([hidden]) .xterm-rows"),
+  ).toContainText("christian@thinkcentre");
+  await mic.hover();
+  await page.mouse.down();
+  await expect(mic).toHaveAttribute("aria-pressed", "true");
+  expect(
+    relay.commands.filter((c) => c.message.type === "pty_input"),
+  ).toHaveLength(0);
+  await page.mouse.up();
+  await expect
+    .poll(
+      () => relay.commands.filter((c) => c.message.type === "pty_input").length,
+    )
+    .toBe(1);
+  const sent = relay.commands.find(
+    (c) => c.message.type === "pty_input",
+  )!.message;
+  expect(sent.pane_id).toBe("%2");
+  expect(Buffer.from(String(sent.data), "base64").toString()).toBe(
+    "hello from my phone second line",
+  );
+  await expect(mic).toHaveAttribute("aria-pressed", "false");
+  await expect(mic).toHaveAttribute("aria-busy", "false");
+});
+
+test("switching tabs cancels dictation without inserting into another terminal", async ({
+  page,
+}) => {
+  await mockSpeech(page);
+  const relay = await mockRelay(page);
+  await enroll(page);
+  const mic = page.locator("#dictate");
+  await expect(
+    page.locator(".terminal-instance:not([hidden]) .xterm-rows"),
+  ).toContainText("christian@thinkcentre");
+  await mic.focus();
+  await page.keyboard.down("Space");
+  await expect(mic).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("tab", { name: "tab2", exact: true }).click();
+  await page.keyboard.up("Space");
+  await expect(mic).toHaveAttribute("aria-pressed", "false");
+  await expect(
+    page.locator(".terminal-instance:not([hidden]) .xterm-rows"),
+  ).toContainText("%3");
+  expect(
+    relay.commands.filter((c) => c.message.type === "pty_input"),
+  ).toHaveLength(0);
+});
+
+test("microphone permission denial resets button and explains how to retry", async ({
+  page,
+}) => {
+  await mockSpeech(page, true);
+  const relay = await mockRelay(page);
+  await enroll(page);
+  await expect(
+    page.locator(".terminal-instance:not([hidden]) .xterm-rows"),
+  ).toContainText("christian@thinkcentre");
+  await page.locator("#dictate").focus();
+  await page.keyboard.down("Space");
+  await expect(page.locator("#notice")).toContainText(
+    "Allow speech recognition",
+  );
+  await page.keyboard.up("Space");
+  await expect(page.locator("#dictate")).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  expect(
+    relay.commands.filter((c) => c.message.type === "pty_input"),
+  ).toHaveLength(0);
+  const response = await page.request.get("/");
+  expect(response.headers()["permissions-policy"]).toContain(
+    "microphone=(self)",
+  );
+});

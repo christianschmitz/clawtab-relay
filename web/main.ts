@@ -1,3 +1,4 @@
+import { setupDictation } from "./dictation";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -31,6 +32,7 @@ const setup = get("setup"),
   workspace = get("workspace"),
   secretInput = get<HTMLInputElement>("secret");
 const views = new Map<string, View>();
+let dictation: ReturnType<typeof setupDictation> | undefined;
 let credential: string | undefined,
   machine: Machine | undefined,
   panes: Pane[] = [],
@@ -82,6 +84,7 @@ function notice(message: string) {
   }, 4500);
 }
 function setControl(value: boolean) {
+  if (!value) dictation?.cancel();
   controls = value;
   get("control-banner").hidden = value || !subscribed;
   for (const view of views.values())
@@ -319,6 +322,7 @@ function renderTabs() {
   }
 }
 function select(name: string) {
+  dictation?.cancel();
   leaveCopyMode();
   get("back-to-prompt").hidden = true;
   const old = current();
@@ -472,6 +476,7 @@ function handle(envelope: Message) {
   }
 }
 function stop() {
+  dictation?.cancel();
   leaveCopyMode();
   epoch++;
   if (reconnectTimer) clearTimeout(reconnectTimer);
@@ -614,6 +619,24 @@ get("reveal").addEventListener("click", () => {
     "aria-label",
     secretInput.type === "password" ? "Show secret" : "Hide secret",
   );
+});
+dictation = setupDictation({
+  button: get<HTMLButtonElement>("dictate"),
+  target: () =>
+    controls &&
+    subscribed &&
+    machine?.online &&
+    socket?.readyState === WebSocket.OPEN
+      ? `${epoch}:${machine.id}:${subscribed}`
+      : undefined,
+  insert: (text) => {
+    ctrl = false;
+    get("ctrl").setAttribute("aria-pressed", "false");
+    leaveCopyMode();
+    activeView()?.terminal.scrollToBottom();
+    activeView()?.terminal.paste(text);
+  },
+  notice,
 });
 get("keyboard").addEventListener("click", () => activeView()?.terminal.focus());
 get("ctrl").addEventListener("click", () => {
