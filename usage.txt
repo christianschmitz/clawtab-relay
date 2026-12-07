@@ -1,0 +1,47 @@
+Clawtab personal relay
+
+Install: pnpm install
+Check and test: pnpm test
+Build: pnpm build
+Deploy: pnpm run deploy
+
+The first check creates a private src/owner.local.ts file containing the owner
+identity and password verifier, plus .owner-credentials with the generated login.
+Keep both local files for subsequent deployments. They are excluded from Git.
+Cloudflare credentials go in .env.local (also ignored and mode 0600).
+A token needs Account / Workers Scripts / Edit and Account / Account Settings / Read,
+scoped only to the personal account. Deployment discovers the account ID and
+refuses the DEX account. Do not commit or paste tokens into issues or PRs.
+
+Phone: sign out, tap Server at the bottom of the login page, enter the deployed
+HTTPS Worker URL (https://clawtab-relay.cschmitz398.workers.dev for this deployment), Save, then Sign in with email using .owner-credentials.
+This is a separate private account; Google/Apple login is not implemented.
+The host is already paired for this deployment. To pair a replacement host:
+cwt setup --relay https://YOUR-WORKER --name thinkcentre --replace
+Approve the displayed pairing code in Machines > Add machine.
+
+Architecture: one Worker and one SQLite Durable Object. WebSockets use the
+hibernation API; subscriptions, pending requests, leases and machine snapshots
+survive hibernation. There is no container, VM, cron job, or billing dependency.
+Thinkcentre must remain on to run its daemon and tmux sessions.
+
+Supported: single owner, up to five machines, pairing, account login/refresh,
+machine discovery, tmux terminal discovery, PTY streaming, terminal input/resize,
+control leases, read-only job/settings/usage requests, and basic terminal labels.
+No paid subscription required on this self-hosted service. Cloudflare free-tier
+limits still apply. Remote registration is closed; only the provisioned owner can
+log in. Push notifications, OAuth, sharing, rented hosts, transfers, managed
+terminals and launching/stopping jobs through the app are not implemented.
+The relay handles terminal content; it is protected by TLS, not end-to-end encryption.
+Only the intended owner should have Cloudflare or repository deployment access.
+
+Compatibility was checked against the upstream Clawtab source listed in
+compatibility.json. The app login screen offers a Server URL modal and email
+login; real installed-phone UI testing requires the owner to perform those steps.
+
+Host startup: scripts/terminals.ts ensures the five terminals and marks their panes
+as protected in Clawtab, so daemon restarts do not clean up these persistent shells.
+A systemd drop-in runs it before the daemon; a timer restores closed tabs.
+
+Install or update the local systemd setup: pnpm host:install
+This expects the checkout at ~/clawtab-relay and Node at ~/.local/bin/node.

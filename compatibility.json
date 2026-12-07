@@ -1,0 +1,9 @@
+{
+  "upstream": "https://github.com/tonisives/clawtab",
+  "revision": "93328d05531bafbb606f5799c3d2c4eef5574bbd",
+  "serverUrlSetting": "remote/app/login.tsx",
+  "serverUrlPersistence": "remote/src/api/client.ts",
+  "machineProtocol": "shared/src/machines/client.ts",
+  "hostProtocol": "desktop/src-tauri/src/relay/mod.rs",
+  "verified": "source inspection; installed phone app awaits user verification"
+}

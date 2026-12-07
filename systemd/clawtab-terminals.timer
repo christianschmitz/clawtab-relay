@@ -1,0 +1,10 @@
+[Unit]
+Description=Restore closed Clawtab tmux terminals
+
+[Timer]
+OnBootSec=10s
+OnUnitActiveSec=15s
+Unit=clawtab-terminals.service
+
+[Install]
+WantedBy=timers.target

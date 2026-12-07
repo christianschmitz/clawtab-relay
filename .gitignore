@@ -1,0 +1,8 @@
+node_modules/
+.wrangler/
+.turbo/
+dist/
+.env.local
+.dev.vars
+src/owner.local.ts
+.owner-credentials

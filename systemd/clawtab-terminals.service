@@ -1,0 +1,9 @@
+[Unit]
+Description=Ensure five persistent Clawtab tmux terminals exist
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/flock %t/clawtab-terminals.lock %h/.local/bin/node %h/clawtab-relay/scripts/terminals.ts
+
+[Install]
+WantedBy=default.target

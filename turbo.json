@@ -1,0 +1,32 @@
+{
+  "tasks": {
+    "test:run": {
+      "inputs": [
+        "src/**",
+        "test/**",
+        "scripts/**",
+        "tsconfig.json",
+        "vitest.config.ts",
+        "wrangler.jsonc",
+        "pnpm-lock.yaml",
+        "package.json",
+        "src/owner.local.ts",
+        ".owner-credentials"
+      ],
+      "outputs": []
+    },
+    "build:run": {
+      "inputs": [
+        "src/**",
+        "scripts/**",
+        "tsconfig.json",
+        "wrangler.jsonc",
+        "pnpm-lock.yaml",
+        "package.json",
+        "src/owner.local.ts",
+        ".owner-credentials"
+      ],
+      "outputs": ["dist/**"]
+    }
+  }
+}

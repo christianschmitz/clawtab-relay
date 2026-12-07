@@ -1,0 +1,31 @@
+{
+  "name": "clawtab-relay",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.20.0",
+  "scripts": {
+    "check": "node scripts/ensure-owner.ts && tsc --noEmit",
+    "test": "turbo run test:run",
+    "test:run": "pnpm check && vitest run",
+    "build": "turbo run build:run",
+    "build:run": "pnpm check && wrangler deploy --dry-run --outdir dist",
+    "deploy": "pnpm test && pnpm build && node --env-file=.env.local scripts/deploy.ts",
+    "dev": "pnpm check && wrangler dev",
+    "owner:setup": "node scripts/owner.ts && tsc --noEmit",
+    "smoke": "pnpm check && node scripts/smoke.ts",
+    "access:check": "pnpm check && node scripts/access-check.ts",
+    "host:install": "pnpm check && node scripts/install-host.ts"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.10.4",
+    "@cloudflare/workers-types": "^5.20261205.1",
+    "@types/node": "^24.19.4",
+    "@vitest/runner": "~4.1.11",
+    "@vitest/snapshot": "~4.1.12",
+    "prettier": "^3.10.2",
+    "turbo": "^2.11.14",
+    "typescript": "^5.9.3",
+    "vitest": "~4.1.12",
+    "wrangler": "^4.146.0"
+  }
+}
