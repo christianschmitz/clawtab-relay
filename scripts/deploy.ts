@@ -62,8 +62,18 @@ if (apiKey) {
     );
 }
 console.log(`Deploying to personal account: ${account.name}`);
-const result = spawnSync("pnpm", ["exec", "wrangler", "deploy"], {
-  stdio: "inherit",
-  env: { ...process.env, ...local, CLOUDFLARE_ACCOUNT_ID: account.id },
-});
+const result = spawnSync(
+  "pnpm",
+  [
+    "exec",
+    "wrangler",
+    "deploy",
+    "--durable-objects-code-update-mode",
+    "immediate",
+  ],
+  {
+    stdio: "inherit",
+    env: { ...process.env, ...local, CLOUDFLARE_ACCOUNT_ID: account.id },
+  },
+);
 process.exit(result.status ?? 1);
