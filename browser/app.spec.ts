@@ -70,6 +70,17 @@ async function mockRelay(page: Page, scrollback = false) {
           },
           envelope.request_id,
         );
+      if (m.type === "tmux_pane_key") {
+        event({
+          type: "pty_output",
+          pane_id: m.pane_id,
+          data: Buffer.from(
+            m.key === "copy-cancel"
+              ? "\x1b[?1049l\r\nprompt restored"
+              : "\x1b[?1049h\x1b[2J\x1b[H\x1b[31molder tmux history\x1b[0m",
+          ).toString("base64"),
+        });
+      }
       if (m.type === "subscribe_pty") {
         ws.send(
           JSON.stringify({
@@ -363,3 +374,47 @@ test("formatted scrollback is reused without fetching history and arrow returns 
     page.locator(".terminal-instance:not([hidden]) .xterm-helper-textarea"),
   ).toBeFocused();
 });
+
+for (const gesture of ["wheel", "touch"] as const) {
+  test(`fresh terminal browses formatted tmux history with ${gesture}`, async ({
+    page,
+  }) => {
+    const relay = await mockRelay(page);
+    await enroll(page);
+    const terminal = page.locator(".terminal-instance:not([hidden])");
+    const rows = terminal.locator(".xterm-rows");
+    await expect(rows).toContainText("christian@thinkcentre");
+    if (gesture === "wheel") {
+      await terminal.hover();
+      await page.mouse.wheel(0, -100);
+    } else {
+      await terminal.dispatchEvent("touchstart", {
+        touches: [{ identifier: 1, clientY: 200 }],
+      });
+      await terminal.dispatchEvent("touchmove", {
+        touches: [{ identifier: 1, clientY: 300 }],
+      });
+    }
+    await expect(rows).toContainText("older tmux history");
+    await expect(rows).not.toContainText("\x1b[");
+    await expect(rows.locator(".xterm-fg-1").first()).toContainText(
+      "older tmux history",
+    );
+    expect(
+      relay.commands.some(
+        (c) => c.message.type === "get_detected_process_logs",
+      ),
+    ).toBe(false);
+    await page.getByRole("button", { name: "Return to prompt" }).click();
+    await expect(rows).toContainText("prompt restored");
+    await expect(
+      page.getByRole("button", { name: "Return to prompt" }),
+    ).toBeHidden();
+    expect(
+      relay.commands.some(
+        (c) => c.message.key === "copy-cancel" && c.message.pane_id === "%2",
+      ),
+    ).toBe(true);
+    await expect(terminal.locator(".xterm-helper-textarea")).toBeFocused();
+  });
+}

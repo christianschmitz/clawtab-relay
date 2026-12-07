@@ -22,6 +22,8 @@ interface View {
   fit: FitAddon;
   element: HTMLDivElement;
   execution?: string;
+  copyMode?: boolean;
+  lastCopyScroll?: number;
 }
 const get = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -121,6 +123,7 @@ function input(data: string) {
     notice("Take control of this terminal before typing.");
     return;
   }
+  leaveCopyMode();
   if (ctrl && data.length === 1) {
     const code = data.toUpperCase().charCodeAt(0);
     if (code >= 64 && code <= 95) data = String.fromCharCode(code & 31);
@@ -146,12 +149,46 @@ function dimensions() {
       rows: view.terminal.rows,
     });
 }
+function leaveCopyMode() {
+  const view = activeView();
+  if (view?.copyMode && controls && subscribed) {
+    if (paneCommand("tmux_pane_key", { key: "copy-cancel" }))
+      view.copyMode = false;
+  }
+  updateScrollButton();
+}
+function scrollHistory(view: View, lines: number) {
+  if (!lines) return;
+  const buffer = view.terminal.buffer.active;
+  if (view.copyMode || (lines < 0 && buffer.viewportY === 0)) {
+    if (!controls || !subscribed) return;
+    // A gesture produces many small events; bound remote redraws to half-pages.
+    const now = performance.now();
+    if (now - (view.lastCopyScroll ?? -Infinity) < 150) return;
+    if (
+      paneCommand("tmux_pane_key", {
+        key: lines < 0 ? "copy-halfpage-up" : "copy-halfpage-down",
+      })
+    ) {
+      view.copyMode = true;
+      view.lastCopyScroll = now;
+      view.terminal.scrollToBottom();
+    }
+  } else {
+    view.terminal.scrollLines(lines);
+  }
+  updateScrollButton();
+}
 function updateScrollButton() {
-  const term = activeView()?.terminal;
+  const view = activeView();
   get("back-to-prompt").hidden =
-    !term || term.buffer.active.viewportY >= term.buffer.active.baseY;
+    !view ||
+    (!view.copyMode &&
+      view.terminal.buffer.active.viewportY >=
+        view.terminal.buffer.active.baseY);
 }
 get("back-to-prompt").addEventListener("click", () => {
+  leaveCopyMode();
   const view = activeView();
   view?.terminal.scrollToBottom();
   view?.terminal.focus();
@@ -204,10 +241,11 @@ function makeView(pane: Pane) {
   element.addEventListener(
     "wheel",
     (event) => {
-      if (!terminal.buffer.active.baseY) return;
+      if (!event.deltaY) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      terminal.scrollLines(
+      scrollHistory(
+        views.get(pane.pane_id)!,
         Math.sign(event.deltaY) *
           Math.max(1, Math.round(Math.abs(event.deltaY) / 13.2)),
       );
@@ -227,18 +265,13 @@ function makeView(pane: Pane) {
   element.addEventListener(
     "touchmove",
     (event) => {
-      if (
-        touchY === undefined ||
-        event.touches.length !== 1 ||
-        !terminal.buffer.active.baseY
-      )
-        return;
+      if (touchY === undefined || event.touches.length !== 1) return;
       const lines = Math.trunc((touchY - event.touches[0]!.clientY) / 13.2);
       if (!lines) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       touchY -= lines * 13.2;
-      terminal.scrollLines(lines);
+      scrollHistory(views.get(pane.pane_id)!, lines);
       updateScrollButton();
     },
     { passive: false, capture: true },
@@ -286,6 +319,7 @@ function renderTabs() {
   }
 }
 function select(name: string) {
+  leaveCopyMode();
   get("back-to-prompt").hidden = true;
   const old = current();
   if (old && subscribed) {
@@ -438,6 +472,7 @@ function handle(envelope: Message) {
   }
 }
 function stop() {
+  leaveCopyMode();
   epoch++;
   if (reconnectTimer) clearTimeout(reconnectTimer);
   reconnectTimer = undefined;
