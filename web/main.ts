@@ -64,8 +64,7 @@ function setStatus(
 ) {
   get("status").textContent = status;
   get("status-dot").className = `status-dot ${state}`;
-  get("footer-status").textContent =
-    state === "live" ? "Encrypted connection" : status;
+  get("status-dot").title = status;
 }
 function empty(title: string, description: string, retryButton = false) {
   get("empty-title").textContent = title;
@@ -237,7 +236,7 @@ function select(name: string) {
   localStorage.setItem("tabs-selected", name);
   setControl(false);
   renderTabs();
-  get("terminal-title").textContent = name;
+  get("terminal").setAttribute("aria-label", name);
   for (const view of views.values()) view.element.hidden = true;
   const pane = current();
   if (!pane) {
@@ -299,7 +298,7 @@ function handle(envelope: Message) {
     const changed =
       machine?.id !== next?.id || machine?.online !== next?.online;
     machine = next;
-    get("host-name").textContent = machine?.name ?? "Your computer";
+
     if (!machine?.online) {
       setStatus("Computer offline", "offline");
       setControl(false);

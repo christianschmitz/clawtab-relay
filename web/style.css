@@ -697,3 +697,75 @@ dialog .primary {
   margin-top: 20px;
   background: #080c09;
 }
+
+/* Keep the terminal between a single tab row and a single key row. */
+.workspace {
+  max-width: none;
+  padding: env(safe-area-inset-top) max(4px, env(safe-area-inset-right))
+    env(safe-area-inset-bottom) max(4px, env(safe-area-inset-left));
+}
+.app-header {
+  height: 44px;
+  min-height: 44px;
+  gap: 8px;
+  border: 0;
+}
+.tabs {
+  flex: 1;
+  max-width: none;
+  gap: 4px;
+  padding: 0;
+  min-width: 0;
+}
+.tabs button {
+  padding: 9px 4px;
+  font-size: 13px;
+  border-radius: 5px;
+}
+.connection {
+  margin: 0;
+  gap: 0;
+  flex: none;
+}
+.icon-button {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  font-size: 15px;
+}
+.terminal-panel {
+  border-radius: 5px;
+}
+.terminal-body {
+  padding: 4px 3px 2px 4px;
+}
+.keybar {
+  padding: 4px;
+  gap: 4px;
+  justify-content: stretch;
+}
+.keybar button,
+.keybar .enter-key {
+  min-height: 36px;
+  max-width: none;
+  flex: 1;
+  font-size: 12px;
+}
+.keybar .enter-key {
+  flex: 1.3;
+}
+.app-menu {
+  right: 6px;
+  top: calc(env(safe-area-inset-top) + 42px);
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

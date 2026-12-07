@@ -123,6 +123,9 @@ test("mobile enrollment persists and reconnects, with five generic tabs and no c
   await expect(
     page.getByRole("button", { name: /custom|settings|model|provider/i }),
   ).toHaveCount(0);
+  const area = await page.locator("#terminal").boundingBox();
+  expect(area!.height).toBeGreaterThan(page.viewportSize()!.height * 0.8);
+  expect(area!.y).toBeLessThan(60);
   await page.screenshot({ path: "/tmp/tabs-mobile.png" });
 });
 test("terminal control keys send to the selected pane, reconnect does not replay input", async ({

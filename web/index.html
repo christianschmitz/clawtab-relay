@@ -84,12 +84,12 @@
     </main>
     <main id="workspace" class="workspace" hidden>
       <header class="app-header">
-        <div class="compact-brand">
-          <img src="/icon.svg" width="34" height="34" alt="" /><span>Tabs</span>
-        </div>
+        <nav id="tabs" class="tabs" aria-label="Terminals" role="tablist"></nav>
         <div class="connection">
           <span id="status-dot" class="status-dot"></span
-          ><span id="status" role="status" aria-live="polite">Connecting</span>
+          ><span id="status" class="sr-only" role="status" aria-live="polite"
+            >Connecting</span
+          >
         </div>
         <button
           id="menu-toggle"
@@ -105,29 +105,7 @@
         ><button id="reconnect">Reconnect</button
         ><button id="forget" class="danger">Forget this device</button>
       </div>
-      <section class="session-bar">
-        <div>
-          <span class="eyebrow">PRIVATE WORKSPACE</span>
-          <h1 id="host-name">Your computer</h1>
-        </div>
-        <span class="session-count">5 terminals</span>
-      </section>
-      <nav id="tabs" class="tabs" aria-label="Terminals" role="tablist"></nav>
       <section class="terminal-panel" aria-label="Terminal workspace">
-        <div class="terminal-topline">
-          <div>
-            <span class="live-indicator"></span
-            ><span id="terminal-title">tab1</span
-            ><span class="terminal-kind">/ shell</span>
-          </div>
-          <button
-            id="keyboard"
-            class="quiet"
-            aria-label="Focus terminal keyboard"
-          >
-            Keyboard <span aria-hidden="true">⌨</span>
-          </button>
-        </div>
         <div class="terminal-body">
           <div id="terminal" role="tabpanel"></div>
           <div id="empty-state" class="empty-state">
@@ -149,13 +127,10 @@
           ><button data-key="down" aria-label="Down arrow">↓</button
           ><button data-key="left" aria-label="Left arrow">←</button
           ><button data-key="right" aria-label="Right arrow">→</button
-          ><button data-key="enter" class="enter-key">Enter</button>
+          ><button data-key="enter" class="enter-key">Enter</button
+          ><button id="keyboard" aria-label="Focus terminal keyboard">⌨</button>
         </div>
       </section>
-      <footer class="workspace-footer">
-        <span id="footer-status">Waiting for connection</span
-        ><span>Private by design <span aria-hidden="true">◈</span></span>
-      </footer>
       <p id="notice" class="toast" role="status" hidden></p>
     </main>
     <dialog id="scan-dialog">
