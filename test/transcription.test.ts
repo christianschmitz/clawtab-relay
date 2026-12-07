@@ -72,3 +72,30 @@ it("accepts WebM and reports invalid or failed transcription without inserting t
   expect(response.status).toBe(504);
   expect(await response.text()).not.toContain("private network detail");
 });
+
+it("uses bounded preceding text as context with coding terminology", async () => {
+  const upstream = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(Response.json({ text: "endpoint" }));
+  const request = recording();
+  request.headers.set(
+    "X-Dictation-Context",
+    encodeURIComponent("Update AssetId for café "),
+  );
+  expect((await transcribe(request, "test-key")).status).toBe(200);
+  const prompt = (upstream.mock.calls[0]![1]!.body as FormData).get(
+    "prompt",
+  ) as string;
+  expect(prompt).toContain("endpoint");
+  expect(prompt).toContain("Update AssetId for café ");
+  expect(prompt).toContain("do not repeat the preceding text");
+});
+it("rejects malformed and oversized context before calling OpenAI", async () => {
+  const upstream = vi.spyOn(globalThis, "fetch");
+  for (const context of ["%invalid", "x".repeat(513), "%20".repeat(2049)]) {
+    const request = recording();
+    request.headers.set("X-Dictation-Context", context);
+    expect((await transcribe(request, "test-key")).status).toBe(400);
+  }
+  expect(upstream).not.toHaveBeenCalled();
+});

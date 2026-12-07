@@ -1,12 +1,14 @@
 export function setupDictation(options: {
   button: HTMLButtonElement;
   target: () => string | undefined;
+  context: () => string;
   insert: (text: string) => void;
   notice: (message: string) => void;
 }) {
   const { button, notice } = options;
   interface Session {
     target: string;
+    context: string;
     held: boolean;
     controller: AbortController;
     stream?: MediaStream;
@@ -71,7 +73,10 @@ export function setupDictation(options: {
         method: "POST",
         credentials: "same-origin",
         cache: "no-store",
-        headers: { "Content-Type": audio.type },
+        headers: {
+          "Content-Type": audio.type,
+          "X-Dictation-Context": encodeURIComponent(run.context),
+        },
         body: audio,
         signal: run.controller.signal,
       });
@@ -127,6 +132,9 @@ export function setupDictation(options: {
     }
     const run: Session = {
       target,
+      context: new TextDecoder().decode(
+        new TextEncoder().encode(options.context().slice(-512)),
+      ),
       held: true,
       controller: new AbortController(),
       chunks: [],

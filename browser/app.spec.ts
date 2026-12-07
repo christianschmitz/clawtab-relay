@@ -455,10 +455,15 @@ test("history prepends only older rows, preserves position, and ignores live out
   await expect(history).toBeHidden();
 });
 
-async function mockSpeech(page: Page, denied = false) {
+async function mockSpeech(page: Page, denied = false, contexts: string[] = []) {
   const uploads: string[] = [];
   await page.route("**/app/transcribe", async (route) => {
     uploads.push(route.request().headers()["content-type"] ?? "");
+    contexts.push(
+      decodeURIComponent(
+        route.request().headers()["x-dictation-context"] ?? "",
+      ),
+    );
     await route.fulfill({
       json: { text: "hello from my phone\nsecond line\u001b" },
     });
@@ -693,4 +698,27 @@ test("screen-only captures do not trap a swipe in an empty history view", async 
       (c) => c.message.type === "get_detected_process_logs",
     ),
   ).toHaveLength(1);
+});
+
+test("dictation uses wrapped text before the cursor without older output or following text", async ({
+  page,
+}) => {
+  const contexts: string[] = [];
+  await mockSpeech(page, false, contexts);
+  const relay = await mockRelay(page);
+  await enroll(page);
+  const rows = page.locator(".terminal-instance:not([hidden]) .xterm-rows");
+  await expect(rows).toContainText("christian@thinkcentre");
+  const prefix = "Update AssetId and the café endpoint ".repeat(4);
+  relay.output(
+    "Unrelated previous output\r\n" + prefix + "ZZZ" + "\x1b[3D",
+  );
+  await expect(rows).toContainText("ZZZ");
+  const mic = page.locator("#dictate");
+  await mic.hover();
+  await page.mouse.down();
+  await expect(mic).toHaveAttribute("aria-pressed", "true");
+  await page.mouse.up();
+  await expect.poll(() => contexts.length).toBe(1);
+  expect(contexts[0]).toBe(prefix);
 });

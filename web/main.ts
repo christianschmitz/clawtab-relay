@@ -626,6 +626,19 @@ dictation = setupDictation({
     socket?.readyState === WebSocket.OPEN
       ? `${epoch}:${machine.id}:${subscribed}`
       : undefined,
+  context: () => {
+    const buffer = activeView()?.terminal.buffer.active;
+    if (!buffer) return "";
+    let row = buffer.baseY + buffer.cursorY;
+    let line = buffer.getLine(row);
+    let text = line?.translateToString(false, 0, buffer.cursorX) ?? "";
+    // Only the logical cursor line, including soft wraps; never older output.
+    while (line?.isWrapped && row > buffer.baseY && text.length < 512) {
+      line = buffer.getLine(--row);
+      text = (line?.translateToString(false) ?? "") + text;
+    }
+    return text.slice(-512);
+  },
   insert: (text) => {
     ctrl = false;
     get("ctrl").setAttribute("aria-pressed", "false");
