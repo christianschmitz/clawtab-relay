@@ -4,28 +4,41 @@
   "type": "module",
   "packageManager": "pnpm@10.20.0",
   "scripts": {
-    "check": "node scripts/ensure-owner.ts && tsc --noEmit",
+    "check": "node scripts/ensure-owner.ts && tsc --noEmit && tsc --noEmit -p web/tsconfig.json && tsc --noEmit -p web/tsconfig.sw.json && tsc --noEmit -p browser/tsconfig.json",
     "test": "turbo run test:run",
     "test:run": "pnpm check && vitest run",
     "build": "turbo run build:run",
-    "build:run": "pnpm check && wrangler deploy --dry-run --outdir dist",
-    "deploy": "pnpm test && pnpm build && node --env-file=.env.local scripts/deploy.ts",
+    "build:run": "pnpm check && wrangler deploy --dry-run --outdir dist/worker",
+    "deploy": "pnpm test && pnpm test:browser && pnpm build && node --env-file=.env.local scripts/deploy.ts",
     "dev": "pnpm check && wrangler dev",
     "owner:setup": "node scripts/owner.ts && tsc --noEmit",
     "smoke": "pnpm check && node scripts/smoke.ts",
     "access:check": "pnpm check && node scripts/access-check.ts",
-    "host:install": "pnpm check && node scripts/install-host.ts"
+    "host:install": "pnpm check && node scripts/install-host.ts",
+    "build:client": "turbo run build:client:run",
+    "test:browser": "pnpm build:client && pnpm check && playwright test",
+    "link": "pnpm check && node scripts/link-device.ts",
+    "build:client:run": "pnpm check && node scripts/icons.ts && vite build"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.10.4",
     "@cloudflare/workers-types": "^5.20261205.1",
+    "@playwright/test": "^1.65.2",
     "@types/node": "^24.19.4",
+    "@types/qrcode": "^1.5.6",
     "@vitest/runner": "~4.1.11",
     "@vitest/snapshot": "~4.1.12",
     "prettier": "^3.10.2",
+    "sharp": "^0.35.6",
     "turbo": "^2.11.14",
     "typescript": "^5.9.3",
+    "vite": "^8.4.1",
     "vitest": "~4.1.12",
-    "wrangler": "^4.146.0"
+    "wrangler": "^4.171.1"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "qrcode": "^1.5.4"
   }
 }

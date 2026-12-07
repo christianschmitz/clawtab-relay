@@ -367,4 +367,139 @@ describe("personal relay", () => {
       ).status,
     ).toBe(413);
   });
+  it("enrolls a persistent browser credential, issues HttpOnly cookies and revokes it", async () => {
+    const app = (path: string, body: unknown, cookie?: string) =>
+      SELF.fetch(base + path, {
+        method: "POST",
+        headers: { Origin: base, ...(cookie ? { Cookie: cookie } : {}) },
+        body: JSON.stringify(body),
+      });
+    expect((await app("/app/enroll", { secret: "wrong" })).status).toBe(401);
+    const enrolled = await app("/app/enroll", { secret: password });
+    expect(enrolled.status).toBe(200);
+    const deviceCookie = enrolled.headers.get("Set-Cookie")!.split(";")[0]!;
+    const device = (await enrolled.json()) as { device_secret: string };
+    expect(device.device_secret).toHaveLength(43);
+    expect(
+      (await call("/machines", undefined, device.device_secret)).status,
+    ).toBe(401);
+    const session = await app("/app/session", {
+      device_secret: device.device_secret,
+    });
+    expect(session.status).toBe(200);
+    const cookie = session.headers.get("Set-Cookie")!;
+    expect(cookie).toContain("HttpOnly");
+    expect(cookie).toContain("Secure");
+    expect(cookie).toContain("SameSite=Strict");
+    expect((await app("/app/session", {}, deviceCookie)).status).toBe(200);
+    expect(
+      (
+        await SELF.fetch(base + "/app/ws", {
+          headers: { Origin: base, Upgrade: "websocket" },
+        })
+      ).status,
+    ).toBe(401);
+    const upgraded = await SELF.fetch(base + "/app/ws", {
+      headers: {
+        Origin: base,
+        Upgrade: "websocket",
+        Cookie: cookie.split(";")[0]!,
+      },
+    });
+    expect(upgraded.status).toBe(101);
+    const ws = upgraded.webSocket!;
+    ws.accept();
+    const closed = new Promise<number>((resolve) =>
+      ws.addEventListener("close", (event) => resolve(event.code)),
+    );
+    expect((await app("/app/forget", {}, cookie.split(";")[0]!)).status).toBe(
+      200,
+    );
+    expect(await closed).toBe(1008);
+    expect(
+      (await app("/app/session", { device_secret: device.device_secret }))
+        .status,
+    ).toBe(401);
+  });
+  it("requires same-origin browser enrollment and rejects cookie-only cross-origin sockets", async () => {
+    const response = await SELF.fetch(base + "/app/enroll", {
+      method: "POST",
+      body: JSON.stringify({ secret: password }),
+    });
+    expect(response.status).toBe(403);
+    expect(
+      (
+        await SELF.fetch(base + "/app/enroll", {
+          method: "POST",
+          headers: { Origin: "https://evil.test" },
+          body: JSON.stringify({ secret: password }),
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await SELF.fetch(base + "/app/ws", {
+          headers: { Upgrade: "websocket" },
+        })
+      ).status,
+    ).toBe(403);
+  });
+  it("requires owner authorization for QR invitations and permits exactly one redemption", async () => {
+    const headers = { Origin: base };
+    expect(
+      (await SELF.fetch(base + "/app/link", { method: "POST", headers }))
+        .status,
+    ).toBe(401);
+    const auth = await login();
+    const created = await SELF.fetch(base + "/app/link", {
+      method: "POST",
+      headers: { ...headers, Authorization: `Bearer ${auth.access_token}` },
+    });
+    expect(created.status).toBe(200);
+    const invite = (await created.json()) as {
+      id: string;
+      link_secret: string;
+      expires_at: number;
+    };
+    expect(invite.expires_at).toBeGreaterThan(Date.now());
+    const redeem = () =>
+      SELF.fetch(base + "/app/enroll", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ link_secret: invite.link_secret }),
+      });
+    const attempts = await Promise.all([redeem(), redeem()]);
+    expect(attempts.map((a) => a.status).sort()).toEqual([200, 401]);
+    const status = await call(
+      `/app/link/status?id=${invite.id}`,
+      undefined,
+      auth.access_token,
+    );
+    expect(await status.json()).toEqual({ status: "used" });
+  });
+  it("rejects expired QR invitations", async () => {
+    const auth = await login();
+    const response = await SELF.fetch(base + "/app/link", {
+      method: "POST",
+      headers: { Origin: base, Authorization: `Bearer ${auth.access_token}` },
+    });
+    const invite = (await response.json()) as { link_secret: string };
+    await runInDurableObject(
+      env.RELAY.get(env.RELAY.idFromName("personal")),
+      (_instance, state) => {
+        state.storage.sql.exec(
+          "UPDATE records SET expires=1 WHERE key LIKE 'browser-link:%'",
+        );
+      },
+    );
+    expect(
+      (
+        await SELF.fetch(base + "/app/enroll", {
+          method: "POST",
+          headers: { Origin: base },
+          body: JSON.stringify({ link_secret: invite.link_secret }),
+        })
+      ).status,
+    ).toBe(401);
+  });
 });

@@ -3,6 +3,7 @@ import { owner } from "./owner.local";
 import { equal, hash, jwt, passwordHash, secret, verifyJwt } from "./crypto";
 interface Env {
   RELAY: DurableObjectNamespace<Relay>;
+  ASSETS: Fetcher;
 }
 type Json = Record<string, unknown>;
 interface Attachment {
@@ -11,6 +12,8 @@ interface Attachment {
   machine?: string;
   expires: number;
   viewers: string[];
+  browserDevice?: string;
+  browserSession?: string;
 }
 interface Machine {
   id: string;
@@ -176,9 +179,32 @@ export class Relay extends DurableObject<Env> {
       (s) => this.attachment(s).machine === machine,
     );
   }
+  private clientAllowed(auth: Attachment): boolean {
+    return (
+      auth.expires > Date.now() &&
+      (!auth.browserDevice ||
+        (!!this.get(`browser-device:${auth.browserDevice}`) &&
+          !!this.get(`browser-session:${auth.browserSession}`)))
+    );
+  }
+  private async browserSession(
+    request: Request,
+  ): Promise<{ device: string; key: string; expires: number }> {
+    const value = /(?:^|;\s*)clawtab_session=([A-Za-z0-9_-]{43})(?:;|$)/.exec(
+      request.headers.get("Cookie") ?? "",
+    )?.[1];
+    if (!value) throw new HttpError(401, "Device not connected");
+    const key = await hash(value);
+    const session = this.get<{ device: string; expires: number }>(
+      `browser-session:${key}`,
+    );
+    if (!session || !this.get(`browser-device:${session.device}`))
+      throw new HttpError(401, "Device authorization expired");
+    return { ...session, key };
+  }
   private send(ws: WebSocket, value: unknown) {
     const auth = this.attachment(ws);
-    if (auth.role === "client" && auth.expires <= Date.now()) {
+    if (auth.role === "client" && !this.clientAllowed(auth)) {
       try {
         ws.close(1008, "Token expired");
       } catch {
@@ -302,7 +328,110 @@ export class Relay extends DurableObject<Env> {
         implementation: "clawtab-relay-workers",
         protocol: 2,
       });
-    if ((p === "/ws" || p === "/v2/ws") && method === "GET")
+    if (
+      p.startsWith("/app/") &&
+      (method === "POST" || p === "/app/ws") &&
+      request.headers.get("Origin") !== url.origin
+    )
+      throw new HttpError(403, "Same-origin request required");
+    if (method === "POST" && p === "/app/enroll") {
+      this.rate("enroll:global", 20);
+      this.rate(
+        `enroll:${request.headers.get("CF-Connecting-IP") ?? "local"}`,
+        5,
+      );
+      const body = await this.body(request);
+      let link: { expires: number; used: boolean } | undefined;
+      const linkKey =
+        typeof body.link_secret === "string"
+          ? `browser-link:${await hash(text(body.link_secret, 256))}`
+          : undefined;
+      if (linkKey) {
+        link = this.get(linkKey);
+        if (!link || link.used)
+          throw new HttpError(
+            401,
+            "This invitation was used or expired. Generate a new QR code.",
+          );
+      } else if (
+        !equal(
+          await passwordHash(text(body.secret, 1024), owner.salt),
+          owner.passwordHash,
+        )
+      )
+        throw new HttpError(401, "That secret is not valid. Try again.");
+      const credential = secret(),
+        digest = await hash(credential),
+        id = crypto.randomUUID(),
+        expires = Date.now() + 365 * 86400000;
+      if (this.all("browser-device:").length >= 20)
+        throw new HttpError(409, "Device limit reached");
+      if (linkKey) {
+        const current = this.get<{ expires: number; used: boolean }>(linkKey);
+        if (!current || current.used)
+          throw new HttpError(
+            401,
+            "This invitation was used or expired. Generate a new QR code.",
+          );
+        this.put(linkKey, { ...current, used: true }, current.expires);
+      }
+      this.put(
+        `browser-device:${digest}`,
+        { id, created: new Date().toISOString(), expires },
+        expires,
+      );
+      const response = json({ device_secret: credential });
+      response.headers.set(
+        "Set-Cookie",
+        `clawtab_device=${credential}; HttpOnly; Secure; SameSite=Strict; Path=/app; Max-Age=31536000`,
+      );
+      return response;
+    }
+    if (method === "POST" && p === "/app/session") {
+      this.rate("browser-session", 120);
+      const body = await this.body(request);
+      const cookie = /(?:^|;\s*)clawtab_device=([A-Za-z0-9_-]{43})(?:;|$)/.exec(
+        request.headers.get("Cookie") ?? "",
+      )?.[1];
+      const raw = body.device_secret ?? cookie;
+      if (typeof raw !== "string")
+        throw new HttpError(401, "Connect this device first.");
+      const device = await hash(text(raw, 256));
+      if (!this.get(`browser-device:${device}`))
+        throw new HttpError(
+          401,
+          "Reconnect this device with your setup secret.",
+        );
+      const credential = secret(),
+        digest = await hash(credential),
+        expires = Date.now() + 600000;
+      this.put(`browser-session:${digest}`, { device, expires }, expires);
+      const response = json({ expires_at: expires });
+      response.headers.set(
+        "Set-Cookie",
+        `clawtab_session=${credential}; HttpOnly; Secure; SameSite=Strict; Path=/app; Max-Age=600`,
+      );
+      return response;
+    }
+    if (method === "POST" && p === "/app/forget") {
+      const session = await this.browserSession(request);
+      this.del(`browser-device:${session.device}`);
+      this.del(`browser-session:${session.key}`);
+      for (const socket of this.sockets("client"))
+        if (this.attachment(socket).browserDevice === session.device)
+          socket.close(1008, "Device forgotten");
+      const response = json({ ok: true });
+      response.headers.set(
+        "Set-Cookie",
+        "clawtab_session=; HttpOnly; Secure; SameSite=Strict; Path=/app; Max-Age=0",
+      );
+      response.headers.append(
+        "Set-Cookie",
+        "clawtab_device=; HttpOnly; Secure; SameSite=Strict; Path=/app; Max-Age=0",
+      );
+      return response;
+    }
+    if ((p === "/ws" || p === "/v2/ws" || p === "/app/ws") && method === "GET")
       return this.upgrade(request, url);
     if (method === "POST" && p === "/auth/login") {
       this.rate("login:global", 30);
@@ -393,6 +522,25 @@ export class Relay extends DurableObject<Env> {
     await this.auth(
       (request.headers.get("Authorization") ?? "").replace(/^Bearer /, ""),
     );
+    if (method === "POST" && p === "/app/link") {
+      this.rate("create-link", 6);
+      const credential = secret(),
+        digest = await hash(credential),
+        id = crypto.randomUUID(),
+        expires = Date.now() + 600000;
+      this.put(`browser-link:${digest}`, { expires, used: false }, expires);
+      this.put(`browser-link-id:${id}`, { digest, expires }, expires);
+      return json({ id, link_secret: credential, expires_at: expires });
+    }
+    if (method === "GET" && p === "/app/link/status") {
+      const record = this.get<{ digest: string; expires: number }>(
+        `browser-link-id:${text(url.searchParams.get("id"))}`,
+      );
+      const link = record
+        ? this.get<{ used: boolean }>(`browser-link:${record.digest}`)
+        : undefined;
+      return json({ status: !link ? "expired" : link.used ? "used" : "ready" });
+    }
     if (method === "POST" && p === "/machines/pairing/approve") {
       const b = await this.body(request);
       const code = text(b.code).replace(/[ -]/g, "").toUpperCase();
@@ -473,12 +621,21 @@ export class Relay extends DurableObject<Env> {
         viewers: [],
       };
     } else {
-      if (url.pathname !== "/v2/ws")
+      if (url.pathname !== "/v2/ws" && url.pathname !== "/app/ws")
         throw new HttpError(400, "Use machine protocol v2");
+      const browser =
+        url.pathname === "/app/ws"
+          ? await this.browserSession(request)
+          : undefined;
       attachment = {
         role: "client",
         id: crypto.randomUUID(),
-        expires: await this.auth(url.searchParams.get("token") ?? ""),
+        expires:
+          browser?.expires ??
+          (await this.auth(url.searchParams.get("token") ?? "")),
+        ...(browser
+          ? { browserDevice: browser.device, browserSession: browser.key }
+          : {}),
         viewers: [],
       };
       if (this.sockets("client").length >= 12)
@@ -543,7 +700,7 @@ export class Relay extends DurableObject<Env> {
         this.hostMessage(ws, object(JSON.parse(data)));
         return;
       }
-      if (a.expires <= Date.now()) {
+      if (!this.clientAllowed(a)) {
         ws.close(1008, "Token expired");
         return;
       }
@@ -610,7 +767,7 @@ export class Relay extends DurableObject<Env> {
       return;
     for (const client of this.sockets("client")) {
       const c = this.attachment(client);
-      if (c.expires <= Date.now()) continue;
+      if (!this.clientAllowed(c)) continue;
       if (
         ["pty_output", "pty_exit"].includes(kind) &&
         !c.viewers.includes(`${machine}:${message.pane_id}`)
@@ -841,6 +998,26 @@ export default {
     const own = new URL(request.url).origin;
     if (origin && origin !== own)
       return json({ error: "Cross-origin requests are disabled" }, 403);
-    return env.RELAY.get(env.RELAY.idFromName("personal")).fetch(request);
+    const path = new URL(request.url).pathname;
+    const api =
+      /^\/(?:app\/|auth\/|machines(?:\/|$)|devices(?:\/|$)|subscription\/|account(?:\/|$)|shares(?:\/|$)|notifications\/|health$|ws$|v2\/ws$)/.test(
+        path,
+      );
+    if (api)
+      return env.RELAY.get(env.RELAY.idFromName("personal")).fetch(request);
+    const asset = await env.ASSETS.fetch(request);
+    const response = new Response(asset.body, asset);
+    response.headers.set("X-Content-Type-Options", "nosniff");
+    response.headers.set("Referrer-Policy", "no-referrer");
+    response.headers.set(
+      "Permissions-Policy",
+      "camera=(), microphone=(), geolocation=()",
+    );
+    response.headers.set(
+      "Content-Security-Policy",
+      `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ${own.replace(/^http/, "ws")}; font-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`,
+    );
+    if (path === "/sw.js") response.headers.set("Cache-Control", "no-cache");
+    return response;
   },
 } satisfies ExportedHandler<Env>;

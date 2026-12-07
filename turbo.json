@@ -11,9 +11,12 @@
         "pnpm-lock.yaml",
         "package.json",
         "src/owner.local.ts",
-        ".owner-credentials"
+        ".owner-credentials",
+        "web/**",
+        "vite.config.ts"
       ],
-      "outputs": []
+      "outputs": [],
+      "dependsOn": ["build:client:run"]
     },
     "build:run": {
       "inputs": [
@@ -24,9 +27,29 @@
         "pnpm-lock.yaml",
         "package.json",
         "src/owner.local.ts",
-        ".owner-credentials"
+        ".owner-credentials",
+        "web/**",
+        "vite.config.ts"
       ],
-      "outputs": ["dist/**"]
+      "outputs": ["dist/client/**", "dist/worker/**"],
+      "dependsOn": ["build:client:run"]
+    },
+    "build:client:run": {
+      "inputs": [
+        "src/**",
+        "test/**",
+        "scripts/**",
+        "tsconfig.json",
+        "vitest.config.ts",
+        "wrangler.jsonc",
+        "pnpm-lock.yaml",
+        "package.json",
+        "src/owner.local.ts",
+        ".owner-credentials",
+        "web/**",
+        "vite.config.ts"
+      ],
+      "outputs": ["dist/client/**"]
     }
   }
 }

@@ -6,3 +6,6 @@ dist/
 .dev.vars
 src/owner.local.ts
 .owner-credentials
+
+test-results/
+playwright-report/

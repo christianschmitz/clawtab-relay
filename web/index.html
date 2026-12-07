@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <meta name="theme-color" content="#0c1014" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta
+      name="apple-mobile-web-app-status-bar-style"
+      content="black-translucent"
+    />
+    <meta name="apple-mobile-web-app-title" content="Tabs" />
+    <meta
+      name="description"
+      content="Your five private terminals, always within reach."
+    />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <title>Tabs · Private Terminal</title>
+  </head>
+  <body>
+    <main id="setup" class="setup" hidden>
+      <div class="setup-card">
+        <div class="brand">
+          <img src="/icon.svg" width="54" height="54" alt="" /><span
+            >Tabs<span class="brand-sub">PRIVATE TERMINAL</span></span
+          >
+        </div>
+        <div class="setup-intro">
+          <span class="eyebrow">YOUR DESK, IN YOUR POCKET</span>
+          <h1>Pick up where<br />you left off.</h1>
+          <p>
+            Five terminals. One private connection.<br />Ready whenever you are.
+          </p>
+        </div>
+        <form id="setup-form">
+          <label for="secret">Connect this device</label>
+          <p class="field-help" id="secret-help">
+            Paste your setup secret once. This device will remember its own
+            private key.
+          </p>
+          <div class="secret-field">
+            <input
+              id="secret"
+              type="password"
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck="false"
+              required
+              aria-describedby="secret-help"
+              placeholder="Paste your long secret"
+            /><button
+              id="reveal"
+              class="quiet"
+              type="button"
+              aria-label="Show secret"
+            >
+              Show
+            </button>
+          </div>
+          <p id="setup-error" class="error" role="alert" hidden></p>
+          <button id="connect" class="primary" type="submit">
+            Connect device <span aria-hidden="true">⌘</span>
+          </button>
+        </form>
+        <div class="privacy-note">
+          <span aria-hidden="true">◈</span>
+          <p>
+            Your terminals stay on your computer.<br />Only this authorized
+            device can open them.
+          </p>
+        </div>
+        <button class="install-link" data-install>Install on your phone</button>
+      </div>
+      <p class="setup-footer">A quiet place to get things done.</p>
+    </main>
+    <main id="workspace" class="workspace" hidden>
+      <header class="app-header">
+        <div class="compact-brand">
+          <img src="/icon.svg" width="34" height="34" alt="" /><span>Tabs</span>
+        </div>
+        <div class="connection">
+          <span id="status-dot" class="status-dot"></span
+          ><span id="status" role="status" aria-live="polite">Connecting</span>
+        </div>
+        <button
+          id="menu-toggle"
+          class="icon-button"
+          aria-label="Open app menu"
+          aria-expanded="false"
+        >
+          •••
+        </button>
+      </header>
+      <div id="app-menu" class="app-menu" hidden>
+        <button data-install>Install app</button
+        ><button id="reconnect">Reconnect</button
+        ><button id="forget" class="danger">Forget this device</button>
+      </div>
+      <section class="session-bar">
+        <div>
+          <span class="eyebrow">PRIVATE WORKSPACE</span>
+          <h1 id="host-name">Your computer</h1>
+        </div>
+        <span class="session-count">5 terminals</span>
+      </section>
+      <nav id="tabs" class="tabs" aria-label="Terminals" role="tablist"></nav>
+      <section class="terminal-panel" aria-label="Terminal workspace">
+        <div class="terminal-topline">
+          <div>
+            <span class="live-indicator"></span
+            ><span id="terminal-title">tab1</span
+            ><span class="terminal-kind">/ shell</span>
+          </div>
+          <button
+            id="keyboard"
+            class="quiet"
+            aria-label="Focus terminal keyboard"
+          >
+            Keyboard <span aria-hidden="true">⌨</span>
+          </button>
+        </div>
+        <div class="terminal-body">
+          <div id="terminal" role="tabpanel"></div>
+          <div id="empty-state" class="empty-state">
+            <span class="empty-symbol" aria-hidden="true">&gt;_</span>
+            <h2 id="empty-title">Connecting to your desk</h2>
+            <p id="empty-description">Your terminals will appear here.</p>
+            <button id="empty-retry" class="secondary" hidden>Try again</button>
+          </div>
+        </div>
+        <div id="control-banner" class="control-banner" hidden>
+          <span>Viewing only · open on another device</span
+          ><button id="take-control">Take control</button>
+        </div>
+        <div class="keybar" aria-label="Terminal keys">
+          <button id="ctrl" aria-pressed="false">Ctrl</button
+          ><button data-key="escape">Esc</button
+          ><button data-key="tab">Tab</button
+          ><button data-key="up" aria-label="Up arrow">↑</button
+          ><button data-key="down" aria-label="Down arrow">↓</button
+          ><button data-key="left" aria-label="Left arrow">←</button
+          ><button data-key="right" aria-label="Right arrow">→</button
+          ><button data-key="enter" class="enter-key">Enter</button>
+        </div>
+      </section>
+      <footer class="workspace-footer">
+        <span id="footer-status">Waiting for connection</span
+        ><span>Private by design <span aria-hidden="true">◈</span></span>
+      </footer>
+      <p id="notice" class="toast" role="status" hidden></p>
+    </main>
+    <dialog id="install-dialog">
+      <button
+        id="close-install"
+        class="dialog-close"
+        aria-label="Close install instructions"
+      >
+        ×</button
+      ><img src="/icon.svg" width="58" height="58" alt="" />
+      <h2>Your terminals.<br />One tap away.</h2>
+      <p id="install-instructions">
+        On iPhone, open this page in Safari, tap Share, then Add to Home Screen.
+        Open Tabs from its new icon and connect this device.
+      </p>
+      <button id="install-now" class="primary" hidden>Install Tabs</button>
+      <p class="dialog-note">
+        Terminal connections need internet.<br />The app opens offline with a
+        connection status.
+      </p>
+    </dialog>
+    <script type="module" src="/main.ts"></script>
+  </body>
+</html>

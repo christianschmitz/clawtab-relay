@@ -1,0 +1,262 @@
+import { test, expect, type Page, type WebSocketRoute } from "@playwright/test";
+import { readFileSync } from "node:fs";
+const secret = readFileSync(".owner-credentials", "utf8")
+  .split("Password: ")[1]!
+  .trim();
+interface Envelope {
+  request_id: string;
+  message: Record<string, unknown>;
+}
+async function mockRelay(page: Page) {
+  const commands: Envelope[] = [];
+  let connections = 0;
+  let current: WebSocketRoute | undefined;
+  await page.route("**/app/enroll", (route) =>
+    route.fulfill({ json: { device_secret: "test-device-credential" } }),
+  );
+  await page.route("**/app/session", async (route) => {
+    const value = route.request().postDataJSON() as { device_secret?: string };
+    return route.fulfill({
+      status: value.device_secret ? 200 : 401,
+      json: value.device_secret
+        ? { expires_at: Date.now() + 600000 }
+        : { error: "Connect this device first." },
+    });
+  });
+  await page.route("**/app/forget", (route) =>
+    route.fulfill({ json: { ok: true } }),
+  );
+  const processes = Array.from({ length: 5 }, (_, i) => ({
+    pane_id: `%${i + 2}`,
+    display_name: `tab${i + 1}`,
+    window_name: `clawtab-shell-tab${i + 1}`,
+    tmux_session: "clawtab",
+    execution_id: `exec${i + 1}`,
+  }));
+  await page.routeWebSocket("**/app/ws", (ws) => {
+    current = ws;
+    connections++;
+    const event = (message: Record<string, unknown>, request?: string) =>
+      ws.send(
+        JSON.stringify({
+          type: "machine_event",
+          version: 2,
+          machine_id: "machine",
+          message,
+          ...(request ? { request_id: request } : {}),
+        }),
+      );
+    ws.send(
+      JSON.stringify({
+        type: "machines",
+        connection_id: "phone",
+        machines: [{ id: "machine", name: "thinkcentre", online: true }],
+      }),
+    );
+    ws.onMessage((raw) => {
+      const envelope = JSON.parse(String(raw)) as Envelope;
+      commands.push(envelope);
+      const m = envelope.message;
+      if (m.type === "detect_processes")
+        event({ type: "detected_processes", processes });
+      if (m.type === "subscribe_pty") {
+        ws.send(
+          JSON.stringify({
+            type: "terminal_control",
+            machine_id: "machine",
+            pane_id: m.pane_id,
+            controller: "phone",
+          }),
+        );
+        event(
+          { type: "subscribe_pty_ack", success: true },
+          envelope.request_id,
+        );
+        event({
+          type: "pty_output",
+          pane_id: m.pane_id,
+          data: Buffer.from(
+            `\r\nchristian@thinkcentre:~$ ${m.pane_id}\r\n`,
+          ).toString("base64"),
+        });
+      }
+    });
+  });
+  return {
+    commands,
+    get connections() {
+      return connections;
+    },
+    disconnect() {
+      current?.close();
+    },
+  };
+}
+async function enroll(page: Page) {
+  await page.goto("/");
+  await page.locator("#secret").fill("long-test-secret");
+  await page.getByRole("button", { name: "Connect device" }).click();
+  await expect(page.getByRole("status").first()).toHaveText("Connected");
+}
+test("mobile enrollment persists and reconnects, with five generic tabs and no customization", async ({
+  page,
+}) => {
+  const relay = await mockRelay(page);
+  await enroll(page);
+  await expect(page.getByRole("tab")).toHaveCount(5);
+  await expect(
+    page.getByRole("tab", { name: "tab1", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("tab", { name: "tab3", exact: true }).click();
+  await expect
+    .poll(() =>
+      relay.commands.some(
+        (c) => c.message.type === "subscribe_pty" && c.message.pane_id === "%4",
+      ),
+    )
+    .toBe(true);
+  await page.reload();
+  await expect(page.locator("#workspace")).toBeVisible();
+  await expect(
+    page.getByRole("tab", { name: "tab3", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(
+    page.getByRole("button", { name: /custom|settings|model|provider/i }),
+  ).toHaveCount(0);
+  await page.screenshot({ path: "/tmp/tabs-mobile.png" });
+});
+test("terminal control keys send to the selected pane, reconnect does not replay input", async ({
+  page,
+}) => {
+  const relay = await mockRelay(page);
+  await enroll(page);
+  await expect
+    .poll(() => relay.commands.some((c) => c.message.type === "subscribe_pty"))
+    .toBe(true);
+  await page.getByRole("button", { name: "Esc", exact: true }).click();
+  await expect
+    .poll(
+      () => relay.commands.filter((c) => c.message.type === "pty_input").length,
+    )
+    .toBe(1);
+  expect(
+    Buffer.from(
+      String(
+        relay.commands.find((c) => c.message.type === "pty_input")!.message
+          .data,
+      ),
+      "base64",
+    ).toString(),
+  ).toBe("\x1b");
+  relay.disconnect();
+  await expect.poll(() => relay.connections).toBe(2);
+  expect(
+    relay.commands.filter((c) => c.message.type === "pty_input"),
+  ).toHaveLength(1);
+});
+test("QR invitation is removed from history and exchanged once on confirmation", async ({
+  page,
+}) => {
+  await mockRelay(page);
+  let body: unknown;
+  await page.route("**/app/enroll", (route) => {
+    body = route.request().postDataJSON();
+    return route.fulfill({ json: { device_secret: "paired-by-qr" } });
+  });
+  await page.goto("/#link=single-use-invitation");
+  await expect(page).toHaveURL("http://localhost:8788/");
+  await expect(
+    page.getByText("This invitation links only this device.", { exact: false }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Connect device" }).click();
+  await expect(page.locator("#workspace")).toBeVisible();
+  expect(body).toEqual({ link_secret: "single-use-invitation" });
+});
+test("forgetting revokes the device and removes persisted credentials", async ({
+  page,
+}) => {
+  await mockRelay(page);
+  await enroll(page);
+  await page.getByRole("button", { name: "Open app menu" }).click();
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Forget this device" }).click();
+  await expect(page.locator("#setup")).toBeVisible();
+  await page.reload();
+  await expect(page.locator("#setup")).toBeVisible();
+});
+test("manifest, service worker and install instructions are available", async ({
+  page,
+  request,
+}) => {
+  await mockRelay(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Install on your phone" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Add to Home Screen");
+  const manifest = await (await request.get("/manifest.webmanifest")).json();
+  expect(manifest.display).toBe("standalone");
+  expect(manifest.icons).toHaveLength(3);
+  const sw = await request.get("/sw.js");
+  expect(sw.ok()).toBe(true);
+  expect(await sw.text()).not.toContain("__APP_ASSETS__");
+});
+test("real browser enrollment uses a secure session and can be revoked", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.locator("#secret").fill(secret);
+  await page.getByRole("button", { name: "Connect device" }).click();
+  await expect(page.locator("#workspace")).toBeVisible();
+  const cookies = await page.context().cookies();
+  const session = cookies.find((c) => c.name === "clawtab_session");
+  expect(session?.httpOnly).toBe(true);
+  expect(session?.secure).toBe(true);
+  expect(session?.sameSite).toBe("Strict");
+  await page.getByRole("button", { name: "Open app menu" }).click();
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Forget this device" }).click();
+  await expect(page.locator("#setup")).toBeVisible();
+});
+
+test.describe("installed app shell", () => {
+  test.use({ serviceWorkers: "allow" });
+  test("opens offline and never caches device credentials or terminal APIs", async ({
+    page,
+    context,
+  }) => {
+    await page.goto("/");
+    await page.locator("#secret").fill(secret);
+    await page.getByRole("button", { name: "Connect device" }).click();
+    await expect(page.locator("#workspace")).toBeVisible();
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+      if (!navigator.serviceWorker.controller)
+        await new Promise<void>((resolve) =>
+          navigator.serviceWorker.addEventListener(
+            "controllerchange",
+            () => resolve(),
+            { once: true },
+          ),
+        );
+    });
+    const cached = await page.evaluate(async () => {
+      const result: string[] = [];
+      for (const name of await caches.keys()) {
+        for (const request of await (await caches.open(name)).keys())
+          result.push(new URL(request.url).pathname);
+      }
+      return result;
+    });
+    expect(cached).toContain("/");
+    expect(cached.some((path) => path.startsWith("/app/"))).toBe(false);
+    await context.setOffline(true);
+    await page.reload();
+    await expect(page.locator("#workspace")).toBeVisible();
+    await expect(page.locator("#status")).toHaveText("Offline");
+    await context.setOffline(false);
+    await expect(page.locator("#status")).not.toHaveText("Offline");
+    await page.getByRole("button", { name: "Open app menu" }).click();
+    page.on("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "Forget this device" }).click();
+    await expect(page.locator("#setup")).toBeVisible();
+  });
+});

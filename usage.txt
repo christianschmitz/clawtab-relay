@@ -1,47 +1,74 @@
-Clawtab personal relay
+Tabs · Private Terminal
 
-Install: pnpm install
-Check and test: pnpm test
-Build: pnpm build
-Deploy: pnpm run deploy
+PWA: https://clawtab-relay.cschmitz398.workers.dev
 
-The first check creates a private src/owner.local.ts file containing the owner
-identity and password verifier, plus .owner-credentials with the generated login.
-Keep both local files for subsequent deployments. They are excluded from Git.
-Cloudflare credentials go in .env.local (also ignored and mode 0600).
-A token needs Account / Workers Scripts / Edit and Account / Account Settings / Read,
-scoped only to the personal account. Deployment discovers the account ID and
-refuses the DEX account. Do not commit or paste tokens into issues or PRs.
+Install with pnpm install. Node 24 and pnpm 10 are required.
 
-Phone: sign out, tap Server at the bottom of the login page, enter the deployed
-HTTPS Worker URL (https://clawtab-relay.cschmitz398.workers.dev for this deployment), Save, then Sign in with email using .owner-credentials.
-This is a separate private account; Google/Apple login is not implemented.
-The host is already paired for this deployment. To pair a replacement host:
-cwt setup --relay https://YOUR-WORKER --name thinkcentre --replace
-Approve the displayed pairing code in Machines > Add machine.
+Device linking:
+  cd ~/clawtab-relay
+  pnpm run link
 
-Architecture: one Worker and one SQLite Durable Object. WebSockets use the
-hibernation API; subscriptions, pending requests, leases and machine snapshots
-survive hibernation. There is no container, VM, cron job, or billing dependency.
-Thinkcentre must remain on to run its daemon and tmux sessions.
+This explicitly starts a temporary LAN server on 0.0.0.0:8790. Open one of the
+printed LAN addresses to view the QR code. Scan it with your phone camera and
+tap Connect device. The invitation is single-use and expires after 10 minutes.
+The LAN server never serves the permanent secret, credentials files or terminal
+content. Stop it with Ctrl+C. Share its invitation only with intended devices.
+Use pnpm run link, because pnpm link is a built-in package manager command.
+An optional port is supported: pnpm run link 8791.
 
-Supported: single owner, up to five machines, pairing, account login/refresh,
-machine discovery, tmux terminal discovery, PTY streaming, terminal input/resize,
-control leases, read-only job/settings/usage requests, and basic terminal labels.
-No paid subscription required on this self-hosted service. Cloudflare free-tier
-limits still apply. Remote registration is closed; only the provisioned owner can
-log in. Push notifications, OAuth, sharing, rented hosts, transfers, managed
-terminals and launching/stopping jobs through the app are not implemented.
-The relay handles terminal content; it is protected by TLS, not end-to-end encryption.
-Only the intended owner should have Cloudflare or repository deployment access.
+On iPhone, open Tabs in Safari, choose Share > Add to Home Screen and launch it
+from its icon. The app remembers a separate device credential in IndexedDB and
+an HttpOnly persistent cookie. If iOS isolates Home Screen storage, open the
+invitation in the installed app or paste the full invitation link there. Manual
+setup with the Password value in .owner-credentials is also supported.
+Do not paste the Cloudflare API token into the app. It is only for deployment.
 
-Compatibility was checked against the upstream Clawtab source listed in
-compatibility.json. The app login screen offers a Server URL modal and email
-login; real installed-phone UI testing requires the owner to perform those steps.
+The interface has five generic tabs, a terminal, keyboard controls, reconnection,
+installation help and Forget this device. No OAuth, themes, model selectors,
+provider configuration, job setup or custom relay settings are needed.
 
-Host startup: scripts/terminals.ts ensures the five terminals and marks their panes
-as protected in Clawtab, so daemon restarts do not clean up these persistent shells.
-A systemd drop-in runs it before the daemon; a timer restores closed tabs.
+Forget this device revokes its credential, closes its sockets, and clears local
+storage. Clearing app data without revoking requires a fresh invitation; server
+credentials expire after one year. App cookies use HttpOnly, Secure and
+SameSite=Strict. Short browser sessions expire after 10 minutes and renew using
+the remembered device credential. Only credential hashes are stored server-side.
+QR secrets are in URL fragments (not sent with page requests) and removed from
+history immediately. Service worker caches contain only public app files, never
+credentials, API responses or terminal output. Offline mode opens the app shell;
+actual terminal access requires an internet connection.
 
-Install or update the local systemd setup: pnpm host:install
-This expects the checkout at ~/clawtab-relay and Node at ~/.local/bin/node.
+Development and validation:
+  pnpm test             Typechecks, client build and Worker runtime tests
+  pnpm test:browser     Mobile browser, reconnect, enrollment and offline tests
+  pnpm build            Cached production build and Worker dry run
+  pnpm run deploy       Checks, tests, build, then personal-account deployment
+  pnpm host:install     Installs local systemd startup and restoration timer
+
+Browser tests require Chromium and its OS dependencies:
+  pnpm exec playwright install chromium
+  pnpm exec playwright install-deps chromium
+
+Cloudflare credentials belong in ignored .env.local (mode 0600):
+  CLOUDFLARE_API_TOKEN=<personal-account token>
+Account ID is discovered automatically when the token accesses one account.
+Token permissions: Account / Workers Scripts / Edit and Account / Account
+Settings / Read. Deployment refuses the DEX account. Keep src/owner.local.ts
+and .owner-credentials private and preserve them across deployments. A fresh
+checkout creates a new owner verifier on its first check; do not deploy that
+new identity over an existing installation unless rotating access intentionally.
+
+Architecture: a Worker with static assets and one SQLite-backed Durable Object.
+Hibernating WebSockets allow compute to sleep between messages. No container,
+VM, Cloudflare cron job or continuously running cloud server is required. Stored
+data remains, and incoming daemon messages count as usage. Thinkcentre must
+stay on to run tmux and the Clawtab daemon. TLS protects transport; the relay
+can read terminal content and is not end-to-end encrypted.
+
+The local startup script preserves five panes, named tab1 through tab5 in the
+PWA. Their internal tmux names follow Clawtab shell detection conventions.
+Systemd runs the script before daemon startup and every 15 seconds to restore
+closed terminals. The script marks panes as protected so daemon restarts preserve
+them. It expects this checkout at ~/clawtab-relay and Node at ~/.local/bin/node.
+
+The legacy Clawtab host protocol remains available for the daemon. The App Store
+client's custom relay/login limitations are why this PWA is provided instead.

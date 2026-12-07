@@ -6,5 +6,6 @@ const password = readFileSync(".owner-credentials", "utf8")
   .trim();
 export default defineConfig({
   define: { __TEST_PASSWORD__: JSON.stringify(password) },
+  test: { include: ["test/**/*.test.ts"] },
   plugins: [cloudflareTest({ wrangler: { configPath: "./wrangler.jsonc" } })],
 });
